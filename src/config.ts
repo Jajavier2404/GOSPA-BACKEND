@@ -8,11 +8,37 @@ export interface RuntimeConfig extends AppConfig {
 export function readConfig(environment: NodeJS.ProcessEnv = process.env): RuntimeConfig {
   const adminPasswordHash = environment.ADMIN_PASSWORD_HASH?.trim() ?? "";
   const sessionSecret = environment.ADMIN_SESSION_SECRET ?? "";
+  const supabaseUrl = environment.SUPABASE_URL?.trim() ?? "";
+  const supabaseBucket = environment.SUPABASE_STORAGE_BUCKET?.trim() ?? "";
+  const supabaseServiceRoleKey = environment.SUPABASE_SERVICE_ROLE_KEY?.trim() ?? "";
   if (!adminPasswordHash.startsWith("scrypt$")) {
     throw new Error("ADMIN_PASSWORD_HASH must be generated with `npm run admin:hash` and configured in the environment.");
   }
   if (Buffer.byteLength(sessionSecret, "utf8") < 32) {
     throw new Error("ADMIN_SESSION_SECRET must contain at least 32 bytes.");
+  }
+  const storageValues = [supabaseUrl, supabaseBucket, supabaseServiceRoleKey];
+  const hasStorageSettings = storageValues.some(Boolean);
+  const hasCompleteStorageSettings = storageValues.every(Boolean);
+  if (hasStorageSettings && !hasCompleteStorageSettings) {
+    throw new Error("SUPABASE_URL, SUPABASE_STORAGE_BUCKET, and SUPABASE_SERVICE_ROLE_KEY must all be configured together.");
+  }
+  let imageStorage: RuntimeConfig["imageStorage"];
+  if (hasCompleteStorageSettings) {
+    let storageUrl: URL;
+    try {
+      storageUrl = new URL(supabaseUrl);
+    } catch {
+      throw new Error("SUPABASE_URL must be an HTTPS project URL.");
+    }
+    if (storageUrl.protocol !== "https:" || storageUrl.username || storageUrl.password || storageUrl.pathname !== "/" || storageUrl.search || storageUrl.hash) {
+      throw new Error("SUPABASE_URL must be an HTTPS project URL without a path or credentials.");
+    }
+    imageStorage = {
+      projectUrl: storageUrl.origin,
+      bucket: supabaseBucket,
+      serviceRoleKey: supabaseServiceRoleKey,
+    };
   }
   const port = Number(environment.PORT ?? 3000);
   if (!Number.isInteger(port) || port < 1 || port > 65_535) {
@@ -36,5 +62,6 @@ export function readConfig(environment: NodeJS.ProcessEnv = process.env): Runtim
     secureCookies: environment.NODE_ENV === "production",
     port,
     dataFile: environment.DATA_FILE ?? "./data/products.json",
+    ...(imageStorage ? { imageStorage } : {}),
   };
 }

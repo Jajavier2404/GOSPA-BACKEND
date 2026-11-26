@@ -1,4 +1,5 @@
 import express, { type ErrorRequestHandler, type RequestHandler } from "express";
+import { randomUUID } from "node:crypto";
 import type { ProductStore } from "./products.ts";
 import {
   createProduct,
@@ -20,11 +21,17 @@ export interface AppConfig {
   sessionSecret: string;
   allowedOrigins: string[];
   secureCookies: boolean;
+  imageStorage?: {
+    projectUrl: string;
+    bucket: string;
+    serviceRoleKey: string;
+  };
 }
 
 interface AppDependencies {
   store: ProductStore;
   config: AppConfig;
+  storageFetch?: typeof fetch;
 }
 
 interface LoginAttempt {
@@ -35,8 +42,10 @@ interface LoginAttempt {
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const MAX_LOGIN_ATTEMPTS = 5;
 const SESSION_COOKIE_PATH = "/api/admin";
+const MAX_PRODUCT_IMAGE_BYTES = 5 * 1024 * 1024;
+const PRODUCT_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
-export function createApp({ store, config }: AppDependencies) {
+export function createApp({ store, config, storageFetch = fetch }: AppDependencies) {
   const app = express();
   const loginAttempts = new Map<string, LoginAttempt>();
   const sessions = new Map<string, number>();
@@ -157,6 +166,64 @@ export function createApp({ store, config }: AppDependencies) {
     response.status(204).end();
   });
 
+  app.post(
+    "/api/admin/product-images",
+    requireTrustedOrigin,
+    requireAdmin,
+    express.raw({ type: PRODUCT_IMAGE_TYPES, limit: MAX_PRODUCT_IMAGE_BYTES }),
+    async (request, response) => {
+      const storage = config.imageStorage;
+      if (!storage) {
+        response.status(503).json({ error: "Image uploads are not configured." });
+        return;
+      }
+      if (!PRODUCT_IMAGE_TYPES.includes(request.get("content-type") ?? "")) {
+        response.status(415).json({ error: "Choose a JPG, PNG, or WebP image." });
+        return;
+      }
+      if (!Buffer.isBuffer(request.body)) {
+        response.status(400).json({ error: "The image file could not be read." });
+        return;
+      }
+      const extension = getImageExtension(request.body, request.get("content-type") ?? "");
+      if (!extension) {
+        response.status(400).json({ error: "The file contents do not match a supported image type." });
+        return;
+      }
+
+      const objectPath = `catalog/${randomUUID()}.${extension}`;
+      const encodedBucket = encodeURIComponent(storage.bucket);
+      const encodedPath = objectPath.split("/").map(encodeURIComponent).join("/");
+      const storageRoot = `${storage.projectUrl}/storage/v1/object`;
+      const imageBytes = new Uint8Array(request.body.length);
+      imageBytes.set(request.body);
+      try {
+        const uploaded = await storageFetch(`${storageRoot}/${encodedBucket}/${encodedPath}`, {
+          method: "POST",
+          headers: {
+            apikey: storage.serviceRoleKey,
+            Authorization: `Bearer ${storage.serviceRoleKey}`,
+            "Content-Type": request.get("content-type") ?? "",
+            "x-upsert": "false",
+          },
+          body: imageBytes,
+          signal: AbortSignal.timeout(10_000),
+        });
+        if (!uploaded.ok) {
+          response.status(502).json({ error: "The image could not be saved to storage. Check the bucket configuration." });
+          return;
+        }
+      } catch {
+        response.status(502).json({ error: "Image storage is temporarily unavailable. Try again." });
+        return;
+      }
+
+      response.status(201).json({
+        imageUrl: `${storageRoot}/public/${encodedBucket}/${encodedPath}`,
+      });
+    },
+  );
+
   app.get("/api/admin/products", requireAdmin, async (_request, response, next) => {
     try {
       response.json(await store.list());
@@ -210,6 +277,10 @@ export function createApp({ store, config }: AppDependencies) {
   });
 
   const handleError: ErrorRequestHandler = (error, _request, response, _next) => {
+    if (isPayloadTooLarge(error)) {
+      response.status(413).json({ error: "Images must be 5 MB or smaller." });
+      return;
+    }
     if (error instanceof SyntaxError && "body" in error) {
       response.status(400).json({ error: "Request body must be valid JSON." });
       return;
@@ -219,6 +290,17 @@ export function createApp({ store, config }: AppDependencies) {
   };
   app.use(handleError);
   return app;
+}
+
+function getImageExtension(image: Buffer, contentType: string): string | undefined {
+  if (contentType === "image/png" && image.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return "png";
+  if (contentType === "image/jpeg" && image.length >= 3 && image[0] === 0xff && image[1] === 0xd8 && image[2] === 0xff) return "jpg";
+  if (contentType === "image/webp" && image.length >= 12 && image.toString("ascii", 0, 4) === "RIFF" && image.toString("ascii", 8, 12) === "WEBP") return "webp";
+  return undefined;
+}
+
+function isPayloadTooLarge(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "status" in error && error.status === 413;
 }
 
 function readAdminCookie(header: string): string | undefined {

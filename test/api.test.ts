@@ -48,6 +48,8 @@ class MemoryProductStore implements ProductStore {
 let server: Server;
 let baseUrl: string;
 let store: MemoryProductStore;
+const storageRequests: Array<{ url: string; init: RequestInit }> = [];
+let storageResponse = new Response(null, { status: 200 });
 
 before(async () => {
   store = new MemoryProductStore();
@@ -59,6 +61,15 @@ before(async () => {
       sessionSecret: "test-only-session-secret-with-at-least-32-characters",
       allowedOrigins: [allowedOrigin],
       secureCookies: false,
+      imageStorage: {
+        projectUrl: "https://project.supabase.co",
+        bucket: "product-images",
+        serviceRoleKey: "test-only-storage-secret",
+      },
+    },
+    storageFetch: async (input, init = {}) => {
+      storageRequests.push({ url: String(input), init });
+      return storageResponse;
     },
   });
   server = createServer(app);
@@ -195,6 +206,137 @@ test("admin login, origin check, sessions, and product CRUD enforce server-side 
   assert.match(logout.headers.get("set-cookie") ?? "", /Max-Age=0/i);
   const revokedSession = await fetch(`${baseUrl}/api/admin/session`, { headers: { cookie } });
   assert.equal(revokedSession.status, 401);
+});
+
+test("product image uploads require admin access and send safe image bytes to Supabase", async () => {
+  storageRequests.length = 0;
+  storageResponse = new Response(null, { status: 200 });
+  const unauthenticated = await fetch(`${baseUrl}/api/admin/product-images`, {
+    method: "POST",
+    headers: { "content-type": "image/png", origin: allowedOrigin },
+    body: Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10]),
+  });
+  assert.equal(unauthenticated.status, 401);
+  assert.equal(storageRequests.length, 0);
+
+  const wrongOrigin = await fetch(`${baseUrl}/api/admin/product-images`, {
+    method: "POST",
+    headers: { "content-type": "image/png", origin: "https://attacker.example" },
+    body: Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10]),
+  });
+  assert.equal(wrongOrigin.status, 403);
+  assert.equal(storageRequests.length, 0);
+
+  const login = await fetch(`${baseUrl}/api/admin/login`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: allowedOrigin },
+    body: JSON.stringify({ username: "admin", password: "test-only-strong-password" }),
+  });
+  assert.equal(login.status, 200);
+  const cookie = login.headers.get("set-cookie")?.split(";")[0];
+  assert.ok(cookie);
+
+  const upload = await fetch(`${baseUrl}/api/admin/product-images`, {
+    method: "POST",
+    headers: { "content-type": "image/png", origin: allowedOrigin, cookie },
+    body: Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10]),
+  });
+  assert.equal(upload.status, 201);
+  const result = await upload.json() as { imageUrl: string };
+  assert.match(result.imageUrl, /^https:\/\/project\.supabase\.co\/storage\/v1\/object\/public\/product-images\/catalog\/[0-9a-f-]+\.png$/);
+  assert.equal(storageRequests.length, 1);
+  assert.match(storageRequests[0].url, /^https:\/\/project\.supabase\.co\/storage\/v1\/object\/product-images\/catalog\//);
+  assert.equal(storageRequests[0].init.method, "POST");
+  const headers = new Headers(storageRequests[0].init.headers);
+  assert.equal(headers.get("authorization"), "Bearer test-only-storage-secret");
+  assert.equal(headers.get("apikey"), "test-only-storage-secret");
+  assert.equal(headers.get("content-type"), "image/png");
+  assert.equal(headers.get("x-upsert"), "false");
+});
+
+test("product image uploads reject unsupported, spoofed, and oversized files", async () => {
+  const login = await fetch(`${baseUrl}/api/admin/login`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: allowedOrigin },
+    body: JSON.stringify({ username: "admin", password: "test-only-strong-password" }),
+  });
+  const cookie = login.headers.get("set-cookie")?.split(";")[0];
+  assert.ok(cookie);
+
+  const unsupported = await fetch(`${baseUrl}/api/admin/product-images`, {
+    method: "POST",
+    headers: { "content-type": "image/svg+xml", origin: allowedOrigin, cookie },
+    body: "<svg/>",
+  });
+  assert.equal(unsupported.status, 415);
+
+  const spoofed = await fetch(`${baseUrl}/api/admin/product-images`, {
+    method: "POST",
+    headers: { "content-type": "image/png", origin: allowedOrigin, cookie },
+    body: "not a PNG",
+  });
+  assert.equal(spoofed.status, 400);
+
+  const oversized = await fetch(`${baseUrl}/api/admin/product-images`, {
+    method: "POST",
+    headers: { "content-type": "image/png", origin: allowedOrigin, cookie },
+    body: new Uint8Array(5 * 1024 * 1024 + 1),
+  });
+  assert.equal(oversized.status, 413);
+});
+
+test("product image upload reports storage failures without exposing credentials", async () => {
+  const login = await fetch(`${baseUrl}/api/admin/login`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: allowedOrigin },
+    body: JSON.stringify({ username: "admin", password: "test-only-strong-password" }),
+  });
+  const cookie = login.headers.get("set-cookie")?.split(";")[0];
+  assert.ok(cookie);
+  storageResponse = new Response("private provider diagnostic", { status: 500 });
+  const failed = await fetch(`${baseUrl}/api/admin/product-images`, {
+    method: "POST",
+    headers: { "content-type": "image/png", origin: allowedOrigin, cookie },
+    body: Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10]),
+  });
+  assert.equal(failed.status, 502);
+  const error = await failed.text();
+  assert.doesNotMatch(error, /test-only-storage-secret|private provider diagnostic/);
+});
+
+test("image upload remains optional when Supabase storage is not configured", async () => {
+  const localServer = createServer(createApp({
+    store: new MemoryProductStore(),
+    config: {
+      adminUsername: "admin",
+      adminPasswordHash: createPasswordHash("test-only-strong-password"),
+      sessionSecret: "test-only-session-secret-with-at-least-32-characters",
+      allowedOrigins: [allowedOrigin],
+      secureCookies: false,
+    },
+  }));
+  await new Promise<void>((resolve) => localServer.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = localServer.address();
+    assert.ok(address && typeof address !== "string");
+    const localUrl = `http://127.0.0.1:${address.port}`;
+    const login = await fetch(`${localUrl}/api/admin/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: allowedOrigin },
+      body: JSON.stringify({ username: "admin", password: "test-only-strong-password" }),
+    });
+    const cookie = login.headers.get("set-cookie")?.split(";")[0];
+    assert.ok(cookie);
+    const upload = await fetch(`${localUrl}/api/admin/product-images`, {
+      method: "POST",
+      headers: { "content-type": "image/png", origin: allowedOrigin, cookie },
+      body: Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    });
+    assert.equal(upload.status, 503);
+    assert.match((await upload.json() as { error: string }).error, /not configured/);
+  } finally {
+    await new Promise<void>((resolve, reject) => localServer.close((error) => error ? reject(error) : resolve()));
+  }
 });
 
 test("repeated failed logins are rate limited", async () => {

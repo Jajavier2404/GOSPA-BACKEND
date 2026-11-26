@@ -12,6 +12,17 @@ The API serves the public product catalog and protects administrator endpoints. 
 
 The server refuses to start without a valid scrypt password hash and a session secret of at least 32 bytes. Do not commit `.env` or put either secret in the frontend.
 
+## Product image uploads
+
+Image uploads are optional. Without storage settings, administrators can continue to paste an HTTPS image URL. To enable uploads:
+
+1. Create a Supabase Storage bucket named `product-images` and make it public so storefront visitors can view catalog photos.
+2. Restrict the bucket to `image/jpeg`, `image/png`, and `image/webp` files with a maximum size of 5 MB. The API also validates the image signature and size.
+3. Add `SUPABASE_URL`, `SUPABASE_STORAGE_BUCKET=product-images`, and `SUPABASE_SERVICE_ROLE_KEY` to the backend `.env`. Configure all three together. Use the server-side service-role key from Supabase; never put it in the frontend, send it in chat, or commit it.
+4. Restart the API. In `/admin`, choose a JPG, PNG, or WebP image; after upload, save the product to apply its public image URL.
+
+The API accepts uploads only from an authenticated administrator and never proxies provider error details to the browser. Uploading a replacement creates a new object; remove unused objects from the Supabase dashboard when appropriate. Supabase Storage is not required for local startup or URL-based images.
+
 ## API
 
 - `GET /api/health`
@@ -23,6 +34,7 @@ The server refuses to start without a valid scrypt password hash and a session s
 - `GET /api/admin/products`
 - `POST /api/admin/products`
 - `PUT /api/admin/products/:id`
+- `POST /api/admin/product-images` — authenticated JPG, PNG, or WebP upload; returns its public URL
 
 Admin mutations require a valid administrator session cookie and an allowed `Origin`. Products are deactivated rather than permanently deleted so the owner can hide an item without losing its data.
 

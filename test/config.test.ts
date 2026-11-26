@@ -13,6 +13,30 @@ test("runtime config requires an scrypt password hash and strong session secret"
   assert.throws(() => readConfig({ ...baseEnvironment, ADMIN_SESSION_SECRET: "too-short" }), /ADMIN_SESSION_SECRET/);
 });
 
+test("Supabase image storage config is optional but must be complete and use HTTPS", () => {
+  assert.equal(readConfig(baseEnvironment).imageStorage, undefined);
+  assert.throws(() => readConfig({
+    ...baseEnvironment,
+    SUPABASE_URL: "https://project.supabase.co",
+  }), /SUPABASE_URL.*SUPABASE_STORAGE_BUCKET.*SUPABASE_SERVICE_ROLE_KEY/);
+  assert.throws(() => readConfig({
+    ...baseEnvironment,
+    SUPABASE_URL: "http://project.supabase.co",
+    SUPABASE_STORAGE_BUCKET: "product-images",
+    SUPABASE_SERVICE_ROLE_KEY: "test-only-key",
+  }), /HTTPS/);
+  assert.deepEqual(readConfig({
+    ...baseEnvironment,
+    SUPABASE_URL: "https://project.supabase.co",
+    SUPABASE_STORAGE_BUCKET: "product-images",
+    SUPABASE_SERVICE_ROLE_KEY: "test-only-key",
+  }).imageStorage, {
+    projectUrl: "https://project.supabase.co",
+    bucket: "product-images",
+    serviceRoleKey: "test-only-key",
+  });
+});
+
 test("administrator password hashes are salted, non-reversible, and verifiable", () => {
   const password = "correct-horse-battery-staple";
   const hash = createPasswordHash(password);
