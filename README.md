@@ -12,6 +12,63 @@ The API serves the public product catalog and protects administrator endpoints. 
 
 The server refuses to start without a valid scrypt password hash and a session secret of at least 32 bytes. Do not commit `.env` or put either secret in the frontend.
 
+## Database
+
+The catalog lives in **Postgres**. The API talks to it through `pg`, and the persistence port (`src/catalog/product-store.ts`) is the only contract the HTTP layer knows, so the engine stays a deployment detail.
+
+| Variable | Purpose |
+| --- | --- |
+| `DATABASE_URL` | Pooled connection used by the application. On Neon this is the hostname ending in `-pooler`. |
+| `DATABASE_URL_UNPOOLED` | Direct connection used for schema migrations. On Neon this is the hostname without `-pooler`. |
+| `DATABASE_POOL_MAX` | Optional. Maximum pooled connections, 10 by default, capped at 50. |
+
+- When `DATABASE_URL` is set, the service uses Postgres and applies the pending migrations on boot.
+- When it is not set, the service falls back to the file store (`DATA_FILE`) so a local run works without a database.
+- Migrations are versioned SQL files in `src/catalog/postgres/migrations`. Each one runs inside a transaction together with its `schema_migrations` row, and re-running is safe.
+
+```bash
+npm run db:migrate   # applies the pending migrations
+```
+
+### Local Postgres
+
+Point the service at any local Postgres to work offline. Create a database and a role, then put the connection string in `.env`:
+
+```bash
+createdb gospa
+psql -c "CREATE ROLE gospa LOGIN PASSWORD 'a-local-password'"
+psql -c "GRANT ALL PRIVILEGES ON DATABASE gospa TO gospa"
+```
+
+```env
+DATABASE_URL=postgresql://gospa:a-local-password@localhost:5432/gospa
+DATABASE_URL_UNPOOLED=postgresql://gospa:a-local-password@localhost:5432/gospa
+```
+
+Then run `npm run db:migrate` once and `npm run dev`.
+
+### Neon
+
+The project is linked to Neon through the tracked `neon.ts` policy; `.neon` holds the local project pointer and is ignored by Git.
+
+```bash
+npm i -g neon@latest
+neon init -y --org-id <org-id> --project-id <project-id> --branch production --services postgres
+neon deploy          # applies neon.ts and pulls the connection strings into .env
+```
+
+`neon deploy` writes `DATABASE_URL` (pooled) and `DATABASE_URL_UNPOOLED` (direct) into `.env`. Copy them into the hosting provider's environment settings; never commit them.
+
+### Catalog tests
+
+The Postgres integration test needs a throwaway database and is skipped otherwise:
+
+```bash
+POSTGRES_TEST_DATABASE_URL=postgresql://gospa:a-local-password@localhost:5432/gospa_test npm test
+```
+
+The test creates and drops its own schema, so it never touches the development data.
+
 ## Product image uploads
 
 Image uploads are optional. Without storage settings, administrators can continue to paste an HTTPS image URL. To enable uploads:
@@ -22,6 +79,33 @@ Image uploads are optional. Without storage settings, administrators can continu
 4. Restart the API. In `/admin`, choose a JPG, PNG, or WebP image; after upload, save the product to apply its public image URL.
 
 The API accepts uploads only from an authenticated administrator and never proxies provider error details to the browser. Uploading a replacement creates a new object; remove unused objects from the Supabase dashboard when appropriate. Supabase Storage is not required for local startup or URL-based images.
+
+## Architecture
+
+The service is a single monolith organized by responsibility:
+
+```
+src/
+  server.ts                     entrypoint: configuration, catalog, HTTP server
+  app.ts                        composition root: middleware and route modules
+  config/runtime-config.ts      environment to runtime configuration
+  catalog/                      the catalog domain and its persistence port
+    product.ts                  types, validation, slug rules, samples
+    product-store.ts            the persistence port
+    json-product-store.ts       file-backed adapter (local fallback)
+    postgres-product-store.ts   Postgres adapter
+    postgres/pool.ts            pool and connection settings
+    postgres/migrations.ts      migration runner
+    postgres/migrations/*.sql   versioned schema
+    open-catalog.ts             picks the engine and opens the catalog
+  http/                         the HTTP layer
+    middleware.ts               security headers, CORS, origin and session guards
+    admin-session.ts            session store and cookie serialization
+    login-throttle.ts           sign-in rate limiting
+    routes/                     one module per route group
+  security/                     password hashing and session tokens
+  storage/                      product image uploads
+```
 
 ## API
 
@@ -38,8 +122,10 @@ The API accepts uploads only from an authenticated administrator and never proxi
 
 Admin mutations require a valid administrator session cookie and an allowed `Origin`. Products are deactivated rather than permanently deleted so the owner can hide an item without losing its data.
 
-The five starter items are explicitly illustrative. They contain no confirmed prices or product photos. The JSON file is ignored by Git and is initialized on first run.
+The five starter items are explicitly illustrative. They contain no confirmed prices or product photos.
 
 ## Storage boundary
 
-The file-backed store serializes concurrent writes within one Node process and persists across local restarts. It is suitable for this local MVP, not for multiple API instances or ephemeral/serverless storage. Hosting is undecided; before deploying to such a host, replace the file store with a database or provide a durable, single-writer volume.
+The Postgres catalog is the system of record: the catalog survives restarts and redeployments, and more than one API instance can serve it. The file store remains available only for local runs without a database; it serializes writes within one process and is not suitable for a deployment.
+
+Administrator sessions and the sign-in rate limiter are still held in the process memory. With a single API instance that is fine; with several instances, replace them with a shared store before scaling out.
