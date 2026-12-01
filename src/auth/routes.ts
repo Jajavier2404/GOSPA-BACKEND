@@ -1,11 +1,13 @@
 import { Router } from "express";
-import type { AppConfig } from "../../config/runtime-config.ts";
-import { safeEqual, verifyPassword } from "../../security/password.ts";
-import { serializeSessionCookie, type AdminSessionStore } from "../admin-session.ts";
+import type { AppConfig } from "../config.ts";
 import { requireAdmin, requireTrustedOrigin } from "../middleware.ts";
-import type { LoginThrottle } from "../login-throttle.ts";
+import { safeEqual, verifyPassword } from "../security.ts";
+import { serializeSessionCookie, type AdminSessionStore, type LoginThrottle } from "./service.ts";
 
-export function createAdminAuthRouter(options: {
+/**
+ * The sign-in endpoints: opening a session, checking it, and closing it.
+ */
+export function createAuthRoutes(options: {
   config: AppConfig;
   sessions: AdminSessionStore;
   throttle: LoginThrottle;

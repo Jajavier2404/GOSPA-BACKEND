@@ -1,14 +1,11 @@
 import express from "express";
-import type { ProductStore } from "./catalog/product-store.ts";
-import type { AppConfig } from "./config/runtime-config.ts";
-import { AdminSessionStore } from "./http/admin-session.ts";
-import { LoginThrottle } from "./http/login-throttle.ts";
-import { crossOriginHeaders, errorHandler, securityHeaders } from "./http/middleware.ts";
-import { createAdminAuthRouter } from "./http/routes/admin-auth.ts";
-import { createAdminCatalogRouter } from "./http/routes/admin-catalog.ts";
-import { createAdminImagesRouter } from "./http/routes/admin-images.ts";
-import { createCatalogRouter } from "./http/routes/catalog.ts";
-import { createHealthRouter } from "./http/routes/health.ts";
+import type { AppConfig } from "./config.ts";
+import { AdminSessionStore, LoginThrottle } from "./auth/service.ts";
+import { createAuthRoutes } from "./auth/routes.ts";
+import { createImageRoutes } from "./images/routes.ts";
+import { crossOriginHeaders, errorHandler, securityHeaders } from "./middleware.ts";
+import { createProductRoutes } from "./products/routes.ts";
+import type { ProductStore } from "./products/store.ts";
 
 export interface AppDependencies {
   store: ProductStore;
@@ -17,8 +14,8 @@ export interface AppDependencies {
 }
 
 /**
- * Composition root. It wires the catalog port, the HTTP middleware, and the
- * route modules into a single Express application.
+ * The Express application. It wires the shared middleware and the three
+ * feature routers: the catalog, the sign-in, and the image uploads.
  */
 export function createApp({ store, config, storageFetch = fetch }: AppDependencies) {
   const app = express();
@@ -30,11 +27,10 @@ export function createApp({ store, config, storageFetch = fetch }: AppDependenci
   app.use(securityHeaders());
   app.use(crossOriginHeaders(config.allowedOrigins));
 
-  app.use(createHealthRouter());
-  app.use(createCatalogRouter(store));
-  app.use(createAdminAuthRouter({ config, sessions, throttle }));
-  app.use(createAdminCatalogRouter({ store, sessions, allowedOrigins: config.allowedOrigins }));
-  app.use(createAdminImagesRouter({ config, sessions, storageFetch }));
+  app.get("/api/health", (_request, response) => response.json({ status: "ok" }));
+  app.use(createProductRoutes({ store, sessions, allowedOrigins: config.allowedOrigins }));
+  app.use(createAuthRoutes({ config, sessions, throttle }));
+  app.use(createImageRoutes({ config, sessions, storageFetch }));
 
   app.use(errorHandler());
   return app;

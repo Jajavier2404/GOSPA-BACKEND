@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readConfig } from "../src/config/runtime-config.ts";
-import { createPasswordHash, verifyPassword } from "../src/security/password.ts";
+import { readConfig } from "../src/config.ts";
+import { createPasswordHash, verifyPassword } from "../src/security.ts";
 
 const baseEnvironment = {
   ADMIN_PASSWORD_HASH: "scrypt$sample$hash",

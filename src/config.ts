@@ -1,4 +1,4 @@
-import type { ImageStorageConfig } from "../storage/image-storage.ts";
+import type { ImageStorageConfig } from "./images/storage.ts";
 
 export interface AppConfig {
   adminUsername: string;

@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { createPasswordHash } from "./security/password.ts";
+import { createPasswordHash } from "./security.ts";
 
 if (process.argv.includes("--password-hash")) {
   if (!process.stdin.isTTY || typeof process.stdin.setRawMode !== "function") {

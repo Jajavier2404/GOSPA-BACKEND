@@ -1,10 +1,10 @@
 import { resolve } from "node:path";
 import { createApp } from "./app.ts";
-import { openCatalog } from "./catalog/open-catalog.ts";
-import { readConfig } from "./config/runtime-config.ts";
+import { readConfig } from "./config.ts";
+import { openStore } from "./products/store.ts";
 
 const config = readConfig();
-const catalog = await openCatalog({
+const catalog = await openStore({
   dataFile: resolve(config.dataFile),
   ...(config.databaseUrl ? { databaseUrl: config.databaseUrl } : {}),
   ...(config.databaseUrlUnpooled ? { databaseUrlUnpooled: config.databaseUrlUnpooled } : {}),

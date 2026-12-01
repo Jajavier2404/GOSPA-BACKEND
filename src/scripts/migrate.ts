@@ -1,5 +1,4 @@
-import { readMigrations, runMigrations } from "../catalog/postgres/migrations.ts";
-import { createPostgresPool } from "../catalog/postgres/pool.ts";
+import { createPostgresPool, readMigrations, runMigrations } from "../products/postgres.ts";
 
 /**
  * Applies the pending catalog migrations. Migrations must run against a

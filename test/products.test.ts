@@ -8,14 +8,15 @@ import {
   createSampleProducts,
   DuplicateProductSlugError,
   validateProductInput,
-} from "../src/catalog/product.ts";
-import { JsonProductStore } from "../src/catalog/json-product-store.ts";
+} from "../src/products/service.ts";
+import { openStore } from "../src/products/store.ts";
 
 test("first local store start seeds exactly five clearly marked sample products", async () => {
   const directory = await mkdtemp(join(tmpdir(), "gospa-products-"));
   try {
-    const store = await JsonProductStore.open(join(directory, "products.json"));
-    const products = await store.list();
+    const catalog = await openStore({ dataFile: join(directory, "products.json") });
+    assert.equal(catalog.engine, "json");
+    const products = await catalog.store.list();
     assert.equal(products.length, 5);
     assert.ok(products.every((product) => product.sample));
     assert.ok(products.every((product) => product.priceCop === null));
@@ -25,12 +26,12 @@ test("first local store start seeds exactly five clearly marked sample products"
   }
 });
 
-test("product updates survive reopening the JSON store and deactivation does not erase the record", async () => {
+test("product updates survive reopening the file store and deactivation does not erase the record", async () => {
   const directory = await mkdtemp(join(tmpdir(), "gospa-products-"));
   const filePath = join(directory, "products.json");
   try {
-    const store = await JsonProductStore.open(filePath);
-    const previous = await store.findBySlug("rosario-de-muestra");
+    const catalog = await openStore({ dataFile: filePath });
+    const previous = await catalog.store.findBySlug("rosario-de-muestra");
     assert.ok(previous);
     const input = validateProductInput({
       name: previous.name,
@@ -44,11 +45,11 @@ test("product updates survive reopening the JSON store and deactivation does not
       sample: true,
     });
     assert.ok(input);
-    const updated = createProduct(input, await store.list(), previous);
-    assert.equal(await store.replace(previous.id, updated), true);
+    const updated = createProduct(input, await catalog.store.list(), previous);
+    assert.equal(await catalog.store.replace(previous.id, updated), true);
 
-    const reopened = await JsonProductStore.open(filePath);
-    const saved = await reopened.findBySlug(previous.slug);
+    const reopened = await openStore({ dataFile: filePath });
+    const saved = await reopened.store.findBySlug(previous.slug);
     assert.equal(saved?.active, false);
     assert.equal(saved?.id, previous.id);
   } finally {
@@ -74,7 +75,8 @@ test("input validation rejects unsafe image protocols and malformed color option
 test("simultaneous file-store creates preserve both writes and reject duplicate slugs", async () => {
   const directory = await mkdtemp(join(tmpdir(), "gospa-products-"));
   try {
-    const store = await JsonProductStore.open(join(directory, "products.json"));
+    const catalog = await openStore({ dataFile: join(directory, "products.json") });
+    const store = catalog.store;
     const samples = createSampleProducts();
     const first = createProduct({
       name: "Pieza nueva",

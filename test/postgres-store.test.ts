@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { Pool } from "pg";
-import { createProduct, DuplicateProductSlugError, type Product } from "../src/catalog/product.ts";
-import { readMigrations, runMigrations } from "../src/catalog/postgres/migrations.ts";
-import { PostgresProductStore } from "../src/catalog/postgres-product-store.ts";
+import { createProduct, DuplicateProductSlugError, type Product } from "../src/products/service.ts";
+import { readMigrations, runMigrations } from "../src/products/postgres.ts";
+import { PostgresProductStore } from "../src/products/store.ts";
 
 const connectionString = process.env.POSTGRES_TEST_DATABASE_URL?.trim();
 

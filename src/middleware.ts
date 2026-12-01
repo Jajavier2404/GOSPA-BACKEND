@@ -1,5 +1,5 @@
 import type { ErrorRequestHandler, RequestHandler } from "express";
-import { readSessionCookie, type AdminSessionStore } from "./admin-session.ts";
+import { readSessionCookie, type AdminSessionStore } from "./auth/service.ts";
 
 export function securityHeaders(): RequestHandler {
   return (_request, response, next) => {

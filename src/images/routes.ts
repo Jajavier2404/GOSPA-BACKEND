@@ -1,15 +1,19 @@
 import express, { Router } from "express";
-import type { AppConfig } from "../../config/runtime-config.ts";
+import type { AppConfig } from "../config.ts";
+import { requireAdmin, requireTrustedOrigin } from "../middleware.ts";
+import type { AdminSessionStore } from "../auth/service.ts";
 import {
   ImageUploadError,
   MAX_PRODUCT_IMAGE_BYTES,
   PRODUCT_IMAGE_TYPES,
   uploadProductImage,
-} from "../../storage/image-storage.ts";
-import { requireAdmin, requireTrustedOrigin } from "../middleware.ts";
-import type { AdminSessionStore } from "../admin-session.ts";
+} from "./storage.ts";
 
-export function createAdminImagesRouter(options: {
+/**
+ * The image upload endpoint. It accepts one picture from an authenticated
+ * administrator and stores it in the configured bucket.
+ */
+export function createImageRoutes(options: {
   config: AppConfig;
   sessions: AdminSessionStore;
   storageFetch?: typeof fetch;

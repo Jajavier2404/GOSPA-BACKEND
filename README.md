@@ -82,30 +82,39 @@ The API accepts uploads only from an authenticated administrator and never proxi
 
 ## Architecture
 
-The service is a single monolith organized by responsibility:
+The service is a single monolith. There is one folder per thing the business does, and inside each folder the routes and the rules live together.
 
 ```
 src/
-  server.ts                     entrypoint: configuration, catalog, HTTP server
-  app.ts                        composition root: middleware and route modules
-  config/runtime-config.ts      environment to runtime configuration
-  catalog/                      the catalog domain and its persistence port
-    product.ts                  types, validation, slug rules, samples
-    product-store.ts            the persistence port
-    json-product-store.ts       file-backed adapter (local fallback)
-    postgres-product-store.ts   Postgres adapter
-    postgres/pool.ts            pool and connection settings
-    postgres/migrations.ts      migration runner
-    postgres/migrations/*.sql   versioned schema
-    open-catalog.ts             picks the engine and opens the catalog
-  http/                         the HTTP layer
-    middleware.ts               security headers, CORS, origin and session guards
-    admin-session.ts            session store and cookie serialization
-    login-throttle.ts           sign-in rate limiting
-    routes/                     one module per route group
-  security/                     password hashing and session tokens
-  storage/                      product image uploads
+  server.ts          starts the service: configuration, catalog, HTTP server
+  app.ts             the Express app: shared middleware and the three routers
+  config.ts          reads the environment
+  middleware.ts      security headers, CORS, origin and session guards
+  security.ts        password hashing and session tokens
+  products/          the product catalog: read, create, update, hide
+    routes.ts        the public and administrator catalog endpoints
+    service.ts       the rules: validation, unique slugs, sample products
+    store.ts         reading and writing products (Postgres, or a local file)
+    postgres.ts      the connection pool and the migration runner
+    migrations/      the schema changes, one file per version
+  auth/              the administrator sign-in
+    routes.ts        sign in, check the session, sign out
+    service.ts       sessions, cookies, and the sign-in rate limit
+  images/            the product pictures
+    routes.ts        the upload endpoint
+    storage.ts       the Supabase Storage bucket
 ```
+
+**Where to change what**
+
+| I want to… | Go to |
+| --- | --- |
+| add or change a product field | `products/service.ts` for the rules and `products/migrations/` for the schema |
+| change what the catalog endpoint returns | `products/routes.ts` |
+| change how products are stored | `products/store.ts` |
+| change the sign-in behavior | `auth/routes.ts` and `auth/service.ts` |
+| change the image upload rules | `images/` |
+| add a new environment variable | `config.ts` |
 
 ## API
 

@@ -1,10 +1,14 @@
 import { Router } from "express";
-import { createProduct, DuplicateProductSlugError, validateProductInput } from "../../catalog/product.ts";
-import type { ProductStore } from "../../catalog/product-store.ts";
+import type { AdminSessionStore } from "../auth/service.ts";
 import { requireAdmin, requireTrustedOrigin } from "../middleware.ts";
-import type { AdminSessionStore } from "../admin-session.ts";
+import { createProduct, DuplicateProductSlugError, validateProductInput } from "./service.ts";
+import type { ProductStore } from "./store.ts";
 
-export function createAdminCatalogRouter(options: {
+/**
+ * The catalog endpoints: the public ones that the storefront reads and the
+ * administrator ones that create, update, and hide products.
+ */
+export function createProductRoutes(options: {
   store: ProductStore;
   sessions: AdminSessionStore;
   allowedOrigins: string[];
@@ -13,6 +17,27 @@ export function createAdminCatalogRouter(options: {
   const router = Router();
   const trustedOrigin = requireTrustedOrigin(allowedOrigins);
   const adminOnly = requireAdmin(sessions);
+
+  router.get("/api/products", async (_request, response, next) => {
+    try {
+      response.json((await store.list()).filter((product) => product.active));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get("/api/products/:slug", async (request, response, next) => {
+    try {
+      const product = await store.findBySlug(request.params.slug);
+      if (!product?.active) {
+        response.status(404).json({ error: "Product not found." });
+        return;
+      }
+      response.json(product);
+    } catch (error) {
+      next(error);
+    }
+  });
 
   router.get("/api/admin/products", adminOnly, async (_request, response, next) => {
     try {

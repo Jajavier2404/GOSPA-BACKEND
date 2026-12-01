@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { createServer, type Server } from "node:http";
 import { createApp } from "../src/app.ts";
-import { createPasswordHash } from "../src/security/password.ts";
-import type { Product } from "../src/catalog/product.ts";
-import type { ProductStore } from "../src/catalog/product-store.ts";
+import { createPasswordHash } from "../src/security.ts";
+import type { Product } from "../src/products/service.ts";
+import type { ProductStore } from "../src/products/store.ts";
 
 const allowedOrigin = "http://localhost:5173";
 const activeProduct: Product = {
