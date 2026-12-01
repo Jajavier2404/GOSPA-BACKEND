@@ -90,6 +90,14 @@ let baseUrl: string;
 let store: MemoryProductStore;
 const storageRequests: Array<{ url: string; init: RequestInit }> = [];
 let storageResponse = new Response(null, { status: 200 });
+const accountResponse = new Response(JSON.stringify({
+  authorizationToken: "test-only-b2-account-token",
+  apiInfo: { storageApi: { apiUrl: "https://api005.backblazeb2.com", downloadUrl: "https://f005.backblazeb2.com" } },
+}), { status: 200, headers: { "content-type": "application/json" } });
+const uploadTargetResponse = new Response(JSON.stringify({
+  uploadUrl: "https://pod-000.backblaze.com/b2api/v4/b2_upload_file/20086f2b9bf3393da82c031c/c001_v0000001_t0001",
+  authorizationToken: "test-only-b2-upload-token",
+}), { status: 200, headers: { "content-type": "application/json" } });
 
 before(async () => {
   store = new MemoryProductStore();
@@ -102,13 +110,16 @@ before(async () => {
       allowedOrigins: [allowedOrigin],
       secureCookies: false,
       imageStorage: {
-        projectUrl: "https://project.supabase.co",
-        bucket: "product-images",
-        serviceRoleKey: "test-only-storage-secret",
+        keyId: "test-key-id",
+        applicationKey: "test-only-storage-secret",
+        bucketId: "20086f2b9bf3393da82c031c",
+        bucketName: "gospa",
       },
     },
     storageFetch: async (input, init = {}) => {
       storageRequests.push({ url: String(input), init });
+      if (String(input).includes("b2_authorize_account")) return accountResponse;
+      if (String(input).includes("b2_get_upload_url")) return uploadTargetResponse;
       return storageResponse;
     },
   });
@@ -307,7 +318,7 @@ test("the category endpoints are public for the active ones and protected for th
   assert.equal(unknownCategory.status, 400);
 });
 
-test("product image uploads require admin access and send safe image bytes to Supabase", async () => {
+test("product image uploads require admin access and send safe image bytes to Backblaze B2", async () => {
   storageRequests.length = 0;
   storageResponse = new Response(null, { status: 200 });
   const unauthenticated = await fetch(`${baseUrl}/api/admin/product-images`, {
@@ -342,15 +353,25 @@ test("product image uploads require admin access and send safe image bytes to Su
   });
   assert.equal(upload.status, 201);
   const result = await upload.json() as { imageUrl: string };
-  assert.match(result.imageUrl, /^https:\/\/project\.supabase\.co\/storage\/v1\/object\/public\/product-images\/catalog\/[0-9a-f-]+\.png$/);
-  assert.equal(storageRequests.length, 1);
-  assert.match(storageRequests[0].url, /^https:\/\/project\.supabase\.co\/storage\/v1\/object\/product-images\/catalog\//);
-  assert.equal(storageRequests[0].init.method, "POST");
-  const headers = new Headers(storageRequests[0].init.headers);
-  assert.equal(headers.get("authorization"), "Bearer test-only-storage-secret");
-  assert.equal(headers.get("apikey"), "test-only-storage-secret");
+  assert.match(result.imageUrl, /^https:\/\/f005\.backblazeb2\.com\/file\/20086f2b9bf3393da82c031c\/catalog\/[0-9a-f-]+\.png$/);
+
+  const authorize = storageRequests.find((request) => request.url.includes("b2_authorize_account"));
+  assert.ok(authorize);
+  const authorizeHeaders = new Headers(authorize.init.headers);
+  assert.match(authorizeHeaders.get("authorization") ?? "", /^Basic /);
+
+  const target = storageRequests.find((request) => request.url.includes("b2_get_upload_url"));
+  assert.ok(target);
+  assert.match(target.url, /^https:\/\/api005\.backblazeb2\.com\/b2api\/v4\/b2_get_upload_url$/);
+  assert.equal(new Headers(target.init.headers).get("authorization"), "test-only-b2-account-token");
+
+  const uploadRequest = storageRequests.find((request) => request.url.includes("b2_upload_file/"));
+  assert.ok(uploadRequest);
+  const headers = new Headers(uploadRequest.init.headers);
+  assert.equal(headers.get("authorization"), "test-only-b2-upload-token");
   assert.equal(headers.get("content-type"), "image/png");
-  assert.equal(headers.get("x-upsert"), "false");
+  assert.match(headers.get("x-bz-file-name") ?? "", /^catalog%2F[0-9a-f-]+\.png$/);
+  assert.match(headers.get("x-bz-content-sha1") ?? "", /^[0-9a-f]{40}$/);
 });
 
 test("product image uploads reject unsupported, spoofed, and oversized files", async () => {

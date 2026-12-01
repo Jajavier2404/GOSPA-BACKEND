@@ -13,27 +13,23 @@ test("runtime config requires an scrypt password hash and strong session secret"
   assert.throws(() => readConfig({ ...baseEnvironment, ADMIN_SESSION_SECRET: "too-short" }), /ADMIN_SESSION_SECRET/);
 });
 
-test("Supabase image storage config is optional but must be complete and use HTTPS", () => {
+test("Backblaze image storage config is optional but must be complete", () => {
   assert.equal(readConfig(baseEnvironment).imageStorage, undefined);
   assert.throws(() => readConfig({
     ...baseEnvironment,
-    SUPABASE_URL: "https://project.supabase.co",
-  }), /SUPABASE_URL.*SUPABASE_STORAGE_BUCKET.*SUPABASE_SERVICE_ROLE_KEY/);
-  assert.throws(() => readConfig({
-    ...baseEnvironment,
-    SUPABASE_URL: "http://project.supabase.co",
-    SUPABASE_STORAGE_BUCKET: "product-images",
-    SUPABASE_SERVICE_ROLE_KEY: "test-only-key",
-  }), /HTTPS/);
+    B2_KEY_ID: "00508fbb39d8c3c0000000001",
+  }), /B2_KEY_ID.*B2_APPLICATION_KEY.*B2_BUCKET_ID.*B2_BUCKET_NAME/);
   assert.deepEqual(readConfig({
     ...baseEnvironment,
-    SUPABASE_URL: "https://project.supabase.co",
-    SUPABASE_STORAGE_BUCKET: "product-images",
-    SUPABASE_SERVICE_ROLE_KEY: "test-only-key",
+    B2_KEY_ID: "00508fbb39d8c3c0000000001",
+    B2_APPLICATION_KEY: "an-application-key",
+    B2_BUCKET_ID: "20086f2b9bf3393da82c031c",
+    B2_BUCKET_NAME: "gospa",
   }).imageStorage, {
-    projectUrl: "https://project.supabase.co",
-    bucket: "product-images",
-    serviceRoleKey: "test-only-key",
+    keyId: "00508fbb39d8c3c0000000001",
+    applicationKey: "an-application-key",
+    bucketId: "20086f2b9bf3393da82c031c",
+    bucketName: "gospa",
   });
 });
 

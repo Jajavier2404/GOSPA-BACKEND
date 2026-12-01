@@ -82,12 +82,12 @@ The test creates and drops its own schema, so it never touches the development d
 
 Image uploads are optional. Without storage settings, administrators can continue to paste an HTTPS image URL. To enable uploads:
 
-1. Create a Supabase Storage bucket named `product-images` and make it public so storefront visitors can view catalog photos.
-2. Restrict the bucket to `image/jpeg`, `image/png`, and `image/webp` files with a maximum size of 5 MB. The API also validates the image signature and size.
-3. Add `SUPABASE_URL`, `SUPABASE_STORAGE_BUCKET=product-images`, and `SUPABASE_SERVICE_ROLE_KEY` to the backend `.env`. Configure all three together. Use the server-side service-role key from Supabase; never put it in the frontend, send it in chat, or commit it.
+1. Create a Backblaze B2 bucket and give the application key the `writeFiles`, `readFiles`, and `listFiles` capabilities for that bucket.
+2. Allow public reads on the bucket. The storefront serves these pictures to visitors, so a private bucket answers 404 for them.
+3. Add `B2_KEY_ID`, `B2_APPLICATION_KEY`, `B2_BUCKET_ID`, and `B2_BUCKET_NAME` to the backend `.env`. Configure all four together. The application key is a server-side secret: never put it in the frontend, send it in chat, or commit it.
 4. Restart the API. In `/admin`, choose a JPG, PNG, or WebP image; after upload, save the product to apply its public image URL.
 
-The API accepts uploads only from an authenticated administrator and never proxies provider error details to the browser. Uploading a replacement creates a new object; remove unused objects from the Supabase dashboard when appropriate. Supabase Storage is not required for local startup or URL-based images.
+The API accepts uploads only from an authenticated administrator and never proxies provider error details to the browser. Uploading a replacement creates a new object; remove unused objects from the Backblaze console when appropriate. Backblaze B2 is not required for local startup or URL-based images.
 
 ## Architecture
 

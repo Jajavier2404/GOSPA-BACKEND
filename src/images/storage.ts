@@ -1,13 +1,31 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
+/**
+ * Backblaze B2 credentials. The application key is a server-side secret: it
+ * must never reach the browser or the repository.
+ */
 export interface ImageStorageConfig {
-  projectUrl: string;
-  bucket: string;
-  serviceRoleKey: string;
+  keyId: string;
+  applicationKey: string;
+  bucketId: string;
+  bucketName: string;
 }
 
 export const MAX_PRODUCT_IMAGE_BYTES = 5 * 1024 * 1024;
 export const PRODUCT_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
+
+const B2_AUTHORIZE_URL = "https://api.backblazeb2.com/b2api/v4/b2_authorize_account";
+
+interface B2Account {
+  authorizationToken: string;
+  apiUrl: string;
+  downloadUrl: string;
+}
+
+interface B2UploadTarget {
+  uploadUrl: string;
+  authorizationToken: string;
+}
 
 export function getImageExtension(buffer: Buffer, contentType: string): string | undefined {
   if (contentType === "image/png" && buffer.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return "png";
@@ -16,6 +34,11 @@ export function getImageExtension(buffer: Buffer, contentType: string): string |
   return undefined;
 }
 
+/**
+ * Uploads one picture to the bucket and returns the public address of the
+ * file. The bucket must allow public reads, because the storefront serves
+ * these pictures to visitors.
+ */
 export async function uploadProductImage(
   storage: ImageStorageConfig,
   bytes: Buffer,
@@ -26,32 +49,76 @@ export async function uploadProductImage(
   if (!extension) {
     throw new ImageUploadError("The file contents do not match a supported image type.", 400);
   }
-  const objectPath = `catalog/${randomUUID()}.${extension}`;
-  const encodedBucket = encodeURIComponent(storage.bucket);
-  const encodedPath = objectPath.split("/").map(encodeURIComponent).join("/");
-  const storageRoot = `${storage.projectUrl}/storage/v1/object`;
+  const fileName = `catalog/${randomUUID()}.${extension}`;
   const imageBytes = new Uint8Array(bytes.length);
   imageBytes.set(bytes);
+
+  const account = await authorizeAccount(storage, storageFetch);
+  const target = await getUploadTarget(account, storage.bucketId, storageFetch);
+  const uploaded = await storageFetch(target.uploadUrl, {
+    method: "POST",
+    headers: {
+      Authorization: target.authorizationToken,
+      "X-Bz-File-Name": encodeURIComponent(fileName),
+      "X-Bz-Content-Sha1": createHash("sha1").update(bytes).digest("hex"),
+      "Content-Type": contentType,
+    },
+    body: imageBytes,
+  });
+  if (!uploaded.ok) {
+    throw new ImageUploadError("The image could not be saved to storage. Check the bucket configuration.", 502);
+  }
+  return `${account.downloadUrl}/file/${storage.bucketId}/${fileName}`;
+}
+
+/** Step one: exchange the application key for an account token. */
+async function authorizeAccount(storage: ImageStorageConfig, storageFetch: typeof fetch): Promise<B2Account> {
+  const credentials = Buffer.from(`${storage.keyId}:${storage.applicationKey}`).toString("base64");
+  let response: Response;
   try {
-    const uploaded = await storageFetch(`${storageRoot}/${encodedBucket}/${encodedPath}`, {
+    response = await storageFetch(B2_AUTHORIZE_URL, {
       method: "POST",
-      headers: {
-        apikey: storage.serviceRoleKey,
-        Authorization: `Bearer ${storage.serviceRoleKey}`,
-        "Content-Type": contentType,
-        "x-upsert": "false",
-      },
-      body: imageBytes,
-      signal: AbortSignal.timeout(10_000),
+      headers: { Authorization: `Basic ${credentials}`, "Content-Type": "application/json" },
+      body: "{}",
     });
-    if (!uploaded.ok) {
-      throw new ImageUploadError("The image could not be saved to storage. Check the bucket configuration.", 502);
-    }
-  } catch (error) {
-    if (error instanceof ImageUploadError) throw error;
+  } catch {
     throw new ImageUploadError("Image storage is temporarily unavailable. Try again.", 502);
   }
-  return `${storageRoot}/public/${encodedBucket}/${encodedPath}`;
+  if (!response.ok) {
+    throw new ImageUploadError("The image could not be saved to storage. Check the bucket configuration.", 502);
+  }
+  const payload = await response.json() as {
+    authorizationToken?: string;
+    apiInfo?: { storageApi?: { apiUrl?: string; downloadUrl?: string } };
+  };
+  const apiUrl = payload.apiInfo?.storageApi?.apiUrl;
+  const downloadUrl = payload.apiInfo?.storageApi?.downloadUrl;
+  if (!payload.authorizationToken || !apiUrl || !downloadUrl) {
+    throw new ImageUploadError("The image could not be saved to storage. Check the bucket configuration.", 502);
+  }
+  return { authorizationToken: payload.authorizationToken, apiUrl, downloadUrl };
+}
+
+/** Step two: ask for a one-time upload address for the bucket. */
+async function getUploadTarget(account: B2Account, bucketId: string, storageFetch: typeof fetch): Promise<B2UploadTarget> {
+  let response: Response;
+  try {
+    response = await storageFetch(`${account.apiUrl}/b2api/v4/b2_get_upload_url`, {
+      method: "POST",
+      headers: { Authorization: account.authorizationToken, "Content-Type": "application/json" },
+      body: JSON.stringify({ bucketId }),
+    });
+  } catch {
+    throw new ImageUploadError("Image storage is temporarily unavailable. Try again.", 502);
+  }
+  if (!response.ok) {
+    throw new ImageUploadError("The image could not be saved to storage. Check the bucket configuration.", 502);
+  }
+  const payload = await response.json() as { uploadUrl?: string; authorizationToken?: string };
+  if (!payload.uploadUrl || !payload.authorizationToken) {
+    throw new ImageUploadError("The image could not be saved to storage. Check the bucket configuration.", 502);
+  }
+  return { uploadUrl: payload.uploadUrl, authorizationToken: payload.authorizationToken };
 }
 
 export class ImageUploadError extends Error {
