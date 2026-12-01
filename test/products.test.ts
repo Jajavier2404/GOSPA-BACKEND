@@ -7,9 +7,9 @@ import {
   createProduct,
   createSampleProducts,
   DuplicateProductSlugError,
-  JsonProductStore,
   validateProductInput,
-} from "../src/products.ts";
+} from "../src/catalog/product.ts";
+import { JsonProductStore } from "../src/catalog/json-product-store.ts";
 
 test("first local store start seeds exactly five clearly marked sample products", async () => {
   const directory = await mkdtemp(join(tmpdir(), "gospa-products-"));

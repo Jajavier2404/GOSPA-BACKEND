@@ -1,8 +1,19 @@
-import type { AppConfig } from "./app.ts";
+import type { ImageStorageConfig } from "../storage/image-storage.ts";
+
+export interface AppConfig {
+  adminUsername: string;
+  adminPasswordHash: string;
+  sessionSecret: string;
+  allowedOrigins: string[];
+  secureCookies: boolean;
+  imageStorage?: ImageStorageConfig;
+}
 
 export interface RuntimeConfig extends AppConfig {
   port: number;
   dataFile: string;
+  databaseUrl?: string;
+  databaseUrlUnpooled?: string;
 }
 
 export function readConfig(environment: NodeJS.ProcessEnv = process.env): RuntimeConfig {
@@ -54,6 +65,8 @@ export function readConfig(environment: NodeJS.ProcessEnv = process.env): Runtim
   if (origin.protocol !== "https:" && origin.hostname !== "localhost" && origin.hostname !== "127.0.0.1") {
     throw new Error("WEB_ORIGIN must use HTTPS outside localhost.");
   }
+  const databaseUrl = environment.DATABASE_URL?.trim() || undefined;
+  const databaseUrlUnpooled = environment.DATABASE_URL_UNPOOLED?.trim() || undefined;
   return {
     adminUsername: environment.ADMIN_USERNAME?.trim() || "admin",
     adminPasswordHash,
@@ -62,6 +75,8 @@ export function readConfig(environment: NodeJS.ProcessEnv = process.env): Runtim
     secureCookies: environment.NODE_ENV === "production",
     port,
     dataFile: environment.DATA_FILE ?? "./data/products.json",
+    ...(databaseUrl ? { databaseUrl } : {}),
+    ...(databaseUrlUnpooled ? { databaseUrlUnpooled } : {}),
     ...(imageStorage ? { imageStorage } : {}),
   };
 }

@@ -1,6 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
 
 export interface Product {
   id: string;
@@ -28,13 +26,6 @@ export interface ProductInput {
   featured: boolean;
   active: boolean;
   sample: boolean;
-}
-
-export interface ProductStore {
-  list(): Promise<Product[]>;
-  findBySlug(slug: string): Promise<Product | undefined>;
-  create(product: Product): Promise<void>;
-  replace(id: string, product: Product): Promise<boolean>;
 }
 
 export class DuplicateProductSlugError extends Error {
@@ -99,14 +90,6 @@ export function validateProductInput(value: unknown): ProductInput | undefined {
   };
 }
 
-function isHttpsUrl(value: string): boolean {
-  try {
-    return new URL(value).protocol === "https:";
-  } catch {
-    return false;
-  }
-}
-
 export function createProduct(input: ProductInput, existing: Product[] = [], previous?: Product): Product {
   const baseSlug = slugify(input.name) || "producto";
   const slug = previous?.name === input.name
@@ -122,7 +105,7 @@ export function createProduct(input: ProductInput, existing: Product[] = [], pre
   };
 }
 
-function slugify(value: string): string {
+export function slugify(value: string): string {
   return value
     .normalize("NFD")
     .replace(/\p{Diacritic}/gu, "")
@@ -131,7 +114,7 @@ function slugify(value: string): string {
     .replace(/^-|-$/g, "");
 }
 
-function uniqueSlug(base: string, products: Product[], currentId?: string): string {
+export function uniqueSlug(base: string, products: Product[], currentId?: string): string {
   const used = new Set(products.filter((product) => product.id !== currentId).map((product) => product.slug));
   if (!used.has(base)) return base;
   let suffix = 2;
@@ -139,77 +122,10 @@ function uniqueSlug(base: string, products: Product[], currentId?: string): stri
   return `${base}-${suffix}`;
 }
 
-export class JsonProductStore implements ProductStore {
-  private queue: Promise<void> = Promise.resolve();
-  private readonly filePath: string;
-  private products: Product[];
-
-  private constructor(filePath: string, products: Product[]) {
-    this.filePath = filePath;
-    this.products = products;
+function isHttpsUrl(value: string): boolean {
+  try {
+    return new URL(value).protocol === "https:";
+  } catch {
+    return false;
   }
-
-  static async open(filePath: string): Promise<JsonProductStore> {
-    const resolvedPath = resolve(filePath);
-    await mkdir(dirname(resolvedPath), { recursive: true });
-    let products: Product[];
-    try {
-      products = JSON.parse(await readFile(resolvedPath, "utf8")) as Product[];
-      if (!Array.isArray(products)) throw new Error("Product data must be an array.");
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-      products = createSampleProducts();
-      await atomicWrite(resolvedPath, products);
-    }
-    return new JsonProductStore(resolvedPath, products);
-  }
-
-  async list(): Promise<Product[]> {
-    await this.queue;
-    return structuredClone(this.products);
-  }
-
-  async findBySlug(slug: string): Promise<Product | undefined> {
-    await this.queue;
-    const product = this.products.find((product) => product.slug === slug);
-    return product ? structuredClone(product) : undefined;
-  }
-
-  async create(product: Product): Promise<void> {
-    await this.mutate((products) => {
-      if (products.some((existing) => existing.slug === product.slug)) throw new DuplicateProductSlugError();
-      return [...products, product];
-    });
-  }
-
-  async replace(id: string, product: Product): Promise<boolean> {
-    let replaced = false;
-    await this.mutate((products) => {
-      if (products.some((existing) => existing.id !== id && existing.slug === product.slug)) {
-        throw new DuplicateProductSlugError();
-      }
-      return products.map((existing) => {
-        if (existing.id !== id) return existing;
-        replaced = true;
-        return product;
-      });
-    });
-    return replaced;
-  }
-
-  private async mutate(change: (products: Product[]) => Product[]): Promise<void> {
-    const operation = this.queue.then(async () => {
-      const next = change(this.products);
-      await atomicWrite(this.filePath, next);
-      this.products = next;
-    });
-    this.queue = operation.catch(() => undefined);
-    await operation;
-  }
-}
-
-async function atomicWrite(filePath: string, products: Product[]): Promise<void> {
-  const temporaryPath = `${filePath}.${randomUUID()}.tmp`;
-  await writeFile(temporaryPath, `${JSON.stringify(products, null, 2)}\n`, { flag: "wx" });
-  await rename(temporaryPath, filePath);
 }
