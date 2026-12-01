@@ -3,7 +3,7 @@ import { after, before, test } from "node:test";
 import { createServer, type Server } from "node:http";
 import { createApp } from "../src/app.ts";
 import { createPasswordHash } from "../src/security.ts";
-import type { Product } from "../src/products/service.ts";
+import type { Category, Product } from "../src/products/service.ts";
 import type { ProductStore } from "../src/products/store.ts";
 
 const allowedOrigin = "http://localhost:5173";
@@ -13,6 +13,8 @@ const activeProduct: Product = {
   name: "Rosario de muestra",
   description: "Producto ilustrativo.",
   category: "Devocional",
+  categoryId: "cat-devocional",
+  categorySlug: "devocional",
   imageUrl: null,
   colors: ["Azul"],
   priceCop: null,
@@ -23,8 +25,19 @@ const activeProduct: Product = {
   updatedAt: "2026-11-26T00:00:00.000Z",
 };
 
+const devotionalCategory: Category = {
+  id: "cat-devocional",
+  slug: "devocional",
+  name: "Devocional",
+  position: 1,
+  active: true,
+  createdAt: "2026-11-26T00:00:00.000Z",
+  updatedAt: "2026-11-26T00:00:00.000Z",
+};
+
 class MemoryProductStore implements ProductStore {
   products = [activeProduct, { ...activeProduct, id: "inactive", slug: "inactivo", active: false }];
+  categories = [devotionalCategory];
 
   async list(): Promise<Product[]> {
     return structuredClone(this.products);
@@ -34,15 +47,41 @@ class MemoryProductStore implements ProductStore {
     return this.products.find((product) => product.slug === slug);
   }
 
-  async create(product: Product): Promise<void> {
+  async create(product: Product): Promise<Product> {
     this.products.push(structuredClone(product));
+    return structuredClone(product);
   }
 
-  async replace(id: string, product: Product): Promise<boolean> {
+  async replace(id: string, product: Product): Promise<Product | undefined> {
     const index = this.products.findIndex((existing) => existing.id === id);
-    if (index === -1) return false;
+    if (index === -1) return undefined;
     this.products[index] = structuredClone(product);
-    return true;
+    return structuredClone(product);
+  }
+
+  async listCategories(options?: { activeOnly?: boolean }): Promise<Category[]> {
+    const categories = structuredClone(this.categories);
+    return options?.activeOnly ? categories.filter((category) => category.active) : categories;
+  }
+
+  async findCategoryById(id: string): Promise<Category | undefined> {
+    return this.categories.find((category) => category.id === id);
+  }
+
+  async findCategoryByName(name: string): Promise<Category | undefined> {
+    return this.categories.find((category) => category.name.toLowerCase() === name.toLowerCase());
+  }
+
+  async createCategory(category: Category): Promise<Category> {
+    this.categories.push(structuredClone(category));
+    return structuredClone(category);
+  }
+
+  async replaceCategory(id: string, category: Category): Promise<Category | undefined> {
+    const index = this.categories.findIndex((existing) => existing.id === id);
+    if (index === -1) return undefined;
+    this.categories[index] = structuredClone(category);
+    return structuredClone(category);
   }
 }
 
@@ -143,7 +182,7 @@ test("admin login, origin check, sessions, and product CRUD enforce server-side 
     body: JSON.stringify({
       name: "Medalla de muestra",
       description: "Pieza ilustrativa.",
-      category: "Devocional",
+      categoryId: "cat-devocional",
       colors: ["Azul", "Dorado"],
       priceCop: null,
       imageUrl: null,
@@ -169,7 +208,7 @@ test("admin login, origin check, sessions, and product CRUD enforce server-side 
     body: JSON.stringify({
       name: "Collar único",
       description: "Pieza ilustrativa.",
-      category: "Collares",
+      categoryId: "cat-devocional",
       colors: ["Azul"],
       priceCop: null,
       imageUrl: null,
@@ -187,7 +226,7 @@ test("admin login, origin check, sessions, and product CRUD enforce server-side 
     body: JSON.stringify({
       name: created.name,
       description: created.description,
-      category: created.category,
+      categoryId: created.categoryId,
       colors: created.colors,
       priceCop: created.priceCop,
       imageUrl: created.imageUrl,
@@ -207,6 +246,65 @@ test("admin login, origin check, sessions, and product CRUD enforce server-side 
   assert.match(logout.headers.get("set-cookie") ?? "", /Max-Age=0/i);
   const revokedSession = await fetch(`${baseUrl}/api/admin/session`, { headers: { cookie } });
   assert.equal(revokedSession.status, 401);
+});
+
+test("the category endpoints are public for the active ones and protected for the administrator", async () => {
+  const publicCategories = await fetch(`${baseUrl}/api/categories`);
+  assert.equal(publicCategories.status, 200);
+  const categories = await publicCategories.json() as Category[];
+  assert.deepEqual(categories.map((category) => category.slug), ["devocional"]);
+
+  const blocked = await fetch(`${baseUrl}/api/admin/categories`);
+  assert.equal(blocked.status, 401);
+
+  const login = await fetch(`${baseUrl}/api/admin/login`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: allowedOrigin },
+    body: JSON.stringify({ username: "admin", password: "test-only-strong-password" }),
+  });
+  assert.equal(login.status, 200);
+  const cookie = login.headers.get("set-cookie")?.split(";")[0];
+  assert.ok(cookie);
+
+  const createdResponse = await fetch(`${baseUrl}/api/admin/categories`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: allowedOrigin, cookie },
+    body: JSON.stringify({ name: "Anillos", position: 5, active: true }),
+  });
+  assert.equal(createdResponse.status, 201);
+  const created = await createdResponse.json() as Category;
+  assert.equal(created.name, "Anillos");
+  assert.equal(created.slug, "anillos");
+
+  const renamedResponse = await fetch(`${baseUrl}/api/admin/categories/${created.id}`, {
+    method: "PUT",
+    headers: { "content-type": "application/json", origin: allowedOrigin, cookie },
+    body: JSON.stringify({ name: "Anillos yargolas", position: 5, active: false }),
+  });
+  assert.equal(renamedResponse.status, 200);
+  const renamed = await renamedResponse.json() as Category;
+  assert.equal(renamed.name, "Anillos yargolas");
+  assert.equal(renamed.active, false);
+
+  const activeAfterHide = await fetch(`${baseUrl}/api/categories`);
+  const visible = await activeAfterHide.json() as Category[];
+  assert.ok(!visible.some((category) => category.id === created.id));
+
+  const unknownCategory = await fetch(`${baseUrl}/api/admin/products`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: allowedOrigin, cookie },
+    body: JSON.stringify({
+      name: "Pieza sin categoría",
+      description: "Pieza ilustrativa.",
+      categoryId: "cat-inexistente",
+      colors: ["Azul"],
+      priceCop: null,
+      imageUrl: null,
+      featured: false,
+      active: true,
+    }),
+  });
+  assert.equal(unknownCategory.status, 400);
 });
 
 test("product image uploads require admin access and send safe image bytes to Supabase", async () => {

@@ -6,6 +6,8 @@ export interface Product {
   name: string;
   description: string;
   category: string;
+  categoryId: string;
+  categorySlug: string;
   imageUrl: string | null;
   colors: string[];
   priceCop: number | null;
@@ -19,7 +21,7 @@ export interface Product {
 export interface ProductInput {
   name: string;
   description: string;
-  category: string;
+  categoryId: string;
   imageUrl: string | null;
   colors: string[];
   priceCop: number | null;
@@ -28,10 +30,33 @@ export interface ProductInput {
   sample: boolean;
 }
 
+export interface Category {
+  id: string;
+  slug: string;
+  name: string;
+  position: number;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CategoryInput {
+  name: string;
+  position: number;
+  active: boolean;
+}
+
 export class DuplicateProductSlugError extends Error {
   constructor() {
     super("A product with this name already exists.");
     this.name = "DuplicateProductSlugError";
+  }
+}
+
+export class DuplicateCategorySlugError extends Error {
+  constructor() {
+    super("A category with this name already exists.");
+    this.name = "DuplicateCategorySlugError";
   }
 }
 
@@ -50,6 +75,8 @@ export function createSampleProducts(): Product[] {
     name,
     description: "Producto ilustrativo del catálogo inicial. Confirmar detalles con el negocio.",
     category,
+    categoryId: "",
+    categorySlug: slugify(category),
     imageUrl: null,
     colors,
     priceCop: null,
@@ -64,10 +91,10 @@ export function createSampleProducts(): Product[] {
 export function validateProductInput(value: unknown): ProductInput | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const candidate = value as Record<string, unknown>;
-  const { name, description, category, imageUrl, colors, priceCop } = candidate;
+  const { name, description, categoryId, imageUrl, colors, priceCop } = candidate;
   if (typeof name !== "string" || name.trim().length < 2 || name.trim().length > 80) return undefined;
   if (typeof description !== "string" || description.trim().length < 4 || description.trim().length > 500) return undefined;
-  if (typeof category !== "string" || category.trim().length < 2 || category.trim().length > 40) return undefined;
+  if (typeof categoryId !== "string" || categoryId.trim().length === 0 || categoryId.length > 80) return undefined;
   if (!Array.isArray(colors) || colors.length < 1 || colors.length > 8) return undefined;
   if (!colors.every((color) => typeof color === "string" && color.trim().length > 0 && color.trim().length <= 40)) {
     return undefined;
@@ -80,7 +107,7 @@ export function validateProductInput(value: unknown): ProductInput | undefined {
   return {
     name: name.trim(),
     description: description.trim(),
-    category: category.trim(),
+    categoryId: categoryId.trim(),
     imageUrl: imageUrl === null ? null : (imageUrl as string).trim(),
     colors: colors.map((color) => (color as string).trim()),
     priceCop: priceCop === null ? null : priceCop as number,
@@ -90,11 +117,43 @@ export function validateProductInput(value: unknown): ProductInput | undefined {
   };
 }
 
+export function validateCategoryInput(value: unknown): CategoryInput | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const candidate = value as Record<string, unknown>;
+  const { name, position, active } = candidate;
+  if (typeof name !== "string" || name.trim().length < 2 || name.trim().length > 40) return undefined;
+  const parsedPosition = typeof position === "number" ? position : 0;
+  if (!Number.isInteger(parsedPosition) || parsedPosition < 0 || parsedPosition > 999) return undefined;
+  if (active !== undefined && typeof active !== "boolean") return undefined;
+  return {
+    name: name.trim(),
+    position: parsedPosition,
+    active: active !== false,
+  };
+}
+
 export function createProduct(input: ProductInput, existing: Product[] = [], previous?: Product): Product {
   const baseSlug = slugify(input.name) || "producto";
   const slug = previous?.name === input.name
     ? previous.slug
     : uniqueSlug(baseSlug, existing, previous?.id);
+  const now = new Date().toISOString();
+  return {
+    id: previous?.id ?? randomUUID(),
+    slug,
+    ...input,
+    category: previous?.category ?? "",
+    categorySlug: previous?.categorySlug ?? "",
+    createdAt: previous?.createdAt ?? now,
+    updatedAt: now,
+  };
+}
+
+export function createCategory(input: CategoryInput, existing: Category[] = [], previous?: Category): Category {
+  const baseSlug = slugify(input.name) || "categoria";
+  const slug = previous?.name === input.name
+    ? previous.slug
+    : uniqueCategorySlug(baseSlug, existing, previous?.id);
   const now = new Date().toISOString();
   return {
     id: previous?.id ?? randomUUID(),
@@ -116,6 +175,14 @@ export function slugify(value: string): string {
 
 export function uniqueSlug(base: string, products: Product[], currentId?: string): string {
   const used = new Set(products.filter((product) => product.id !== currentId).map((product) => product.slug));
+  if (!used.has(base)) return base;
+  let suffix = 2;
+  while (used.has(`${base}-${suffix}`)) suffix += 1;
+  return `${base}-${suffix}`;
+}
+
+export function uniqueCategorySlug(base: string, categories: Category[], currentId?: string): string {
+  const used = new Set(categories.filter((category) => category.id !== currentId).map((category) => category.slug));
   if (!used.has(base)) return base;
   let suffix = 2;
   while (used.has(`${base}-${suffix}`)) suffix += 1;

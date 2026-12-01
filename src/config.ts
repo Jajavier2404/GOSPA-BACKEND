@@ -11,7 +11,6 @@ export interface AppConfig {
 
 export interface RuntimeConfig extends AppConfig {
   port: number;
-  dataFile: string;
   databaseUrl?: string;
   databaseUrlUnpooled?: string;
 }
@@ -74,7 +73,6 @@ export function readConfig(environment: NodeJS.ProcessEnv = process.env): Runtim
     allowedOrigins: [origin.origin],
     secureCookies: environment.NODE_ENV === "production",
     port,
-    dataFile: environment.DATA_FILE ?? "./data/products.json",
     ...(databaseUrl ? { databaseUrl } : {}),
     ...(databaseUrlUnpooled ? { databaseUrlUnpooled } : {}),
     ...(imageStorage ? { imageStorage } : {}),

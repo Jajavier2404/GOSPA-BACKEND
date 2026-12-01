@@ -14,7 +14,7 @@ The server refuses to start without a valid scrypt password hash and a session s
 
 ## Database
 
-The catalog lives in **Postgres**. The API talks to it through `pg`, and the persistence port (`src/catalog/product-store.ts`) is the only contract the HTTP layer knows, so the engine stays a deployment detail.
+The catalog lives in **Postgres**. It is the only engine: the products and the categories are data, and adding a product is a data operation, never a code change. The persistence port (`src/catalog/product-store.ts`) is the only contract the HTTP layer knows.
 
 | Variable | Purpose |
 | --- | --- |
@@ -22,13 +22,22 @@ The catalog lives in **Postgres**. The API talks to it through `pg`, and the per
 | `DATABASE_URL_UNPOOLED` | Direct connection used for schema migrations. On Neon this is the hostname without `-pooler`. |
 | `DATABASE_POOL_MAX` | Optional. Maximum pooled connections, 10 by default, capped at 50. |
 
-- When `DATABASE_URL` is set, the service uses Postgres and applies the pending migrations on boot.
-- When it is not set, the service falls back to the file store (`DATA_FILE`) so a local run works without a database.
-- Migrations are versioned SQL files in `src/catalog/postgres/migrations`. Each one runs inside a transaction together with its `schema_migrations` row, and re-running is safe.
+`DATABASE_URL` is required: the service refuses to start without it.
+
+- The pending migrations run on boot, before the first request.
+- Migrations are versioned SQL files in `src/products/migrations`. Each one runs inside a transaction together with its `schema_migrations` row, and re-running is safe.
+- The pooled connection cannot carry startup parameters such as `search_path`, so migrations always use the direct connection.
 
 ```bash
 npm run db:migrate   # applies the pending migrations
 ```
+
+### The tables
+
+- `categories` — the categories of the store: name, slug, position, and whether they are visible. The storefront menu is built from the visible ones, so a new category appears without touching the code.
+- `products` — every piece: it points at one category and keeps its own name, description, colors, price, image, and visibility.
+
+A product is never deleted from the catalog; hiding it takes it out of the storefront while the record stays.
 
 ### Local Postgres
 
@@ -119,11 +128,15 @@ src/
 ## API
 
 - `GET /api/health`
+- `GET /api/categories` — the visible categories, in menu order
 - `GET /api/products` — active catalog
 - `GET /api/products/:slug` — active product detail
 - `POST /api/admin/login`
 - `GET /api/admin/session`
 - `POST /api/admin/logout`
+- `GET /api/admin/categories`
+- `POST /api/admin/categories`
+- `PUT /api/admin/categories/:id`
 - `GET /api/admin/products`
 - `POST /api/admin/products`
 - `PUT /api/admin/products/:id`
@@ -135,6 +148,6 @@ The five starter items are explicitly illustrative. They contain no confirmed pr
 
 ## Storage boundary
 
-The Postgres catalog is the system of record: the catalog survives restarts and redeployments, and more than one API instance can serve it. The file store remains available only for local runs without a database; it serializes writes within one process and is not suitable for a deployment.
+The Postgres catalog is the system of record: the catalog and its categories survive restarts and redeployments, and more than one API instance can serve them. The file store that used to back a local run without a database was removed, so there is a single source of truth and no risk of the two drifting apart.
 
 Administrator sessions and the sign-in rate limiter are still held in the process memory. With a single API instance that is fine; with several instances, replace them with a shared store before scaling out.
