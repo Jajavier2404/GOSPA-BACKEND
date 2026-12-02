@@ -1,11 +1,15 @@
 import type { ImageStorageConfig } from "./images/storage.ts";
 
+export type SameSitePolicy = "strict" | "lax" | "none";
+
 export interface AppConfig {
   adminUsername: string;
   adminPasswordHash: string;
   sessionSecret: string;
   allowedOrigins: string[];
   secureCookies: boolean;
+  sessionSameSite: SameSitePolicy;
+  clientAddressHeader?: string;
   imageStorage?: ImageStorageConfig;
 }
 
@@ -14,6 +18,8 @@ export interface RuntimeConfig extends AppConfig {
   databaseUrl?: string;
   databaseUrlUnpooled?: string;
 }
+
+const SAME_SITE_POLICIES: SameSitePolicy[] = ["strict", "lax", "none"];
 
 export function readConfig(environment: NodeJS.ProcessEnv = process.env): RuntimeConfig {
   const adminPasswordHash = environment.ADMIN_PASSWORD_HASH?.trim() ?? "";
@@ -42,27 +48,57 @@ export function readConfig(environment: NodeJS.ProcessEnv = process.env): Runtim
   if (!Number.isInteger(port) || port < 1 || port > 65_535) {
     throw new Error("PORT must be an integer between 1 and 65535.");
   }
-  const webOrigin = environment.WEB_ORIGIN ?? "http://localhost:5173";
-  let origin: URL;
-  try {
-    origin = new URL(webOrigin);
-  } catch {
-    throw new Error("WEB_ORIGIN must be an absolute URL.");
-  }
-  if (origin.protocol !== "https:" && origin.hostname !== "localhost" && origin.hostname !== "127.0.0.1") {
-    throw new Error("WEB_ORIGIN must use HTTPS outside localhost.");
-  }
+  const allowedOrigins = readAllowedOrigins(environment.WEB_ORIGIN);
+  const sessionSameSite = readSameSitePolicy(environment.SESSION_SAME_SITE);
+  const clientAddressHeader = environment.CLIENT_ADDRESS_HEADER?.trim() || undefined;
   const databaseUrl = environment.DATABASE_URL?.trim() || undefined;
   const databaseUrlUnpooled = environment.DATABASE_URL_UNPOOLED?.trim() || undefined;
   return {
     adminUsername: environment.ADMIN_USERNAME?.trim() || "admin",
     adminPasswordHash,
     sessionSecret,
-    allowedOrigins: [origin.origin],
+    allowedOrigins,
     secureCookies: environment.NODE_ENV === "production",
+    sessionSameSite,
+    ...(clientAddressHeader ? { clientAddressHeader } : {}),
     port,
     ...(databaseUrl ? { databaseUrl } : {}),
     ...(databaseUrlUnpooled ? { databaseUrlUnpooled } : {}),
     ...(imageStorage ? { imageStorage } : {}),
   };
+}
+
+/**
+ * The storefront origins allowed to call the API. More than one origin is
+ * accepted because a storefront hosted on Vercel serves a different origin for
+ * every preview deployment.
+ */
+function readAllowedOrigins(webOrigin: string | undefined): string[] {
+  const configured = (webOrigin ?? "http://localhost:5173")
+    .split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+  if (configured.length === 0) {
+    throw new Error("WEB_ORIGIN must be an absolute URL.");
+  }
+  return configured.map((origin) => {
+    let parsed: URL;
+    try {
+      parsed = new URL(origin);
+    } catch {
+      throw new Error("WEB_ORIGIN must be an absolute URL.");
+    }
+    if (parsed.protocol !== "https:" && parsed.hostname !== "localhost" && parsed.hostname !== "127.0.0.1") {
+      throw new Error("WEB_ORIGIN must use HTTPS outside localhost.");
+    }
+    return parsed.origin;
+  });
+}
+
+function readSameSitePolicy(value: string | undefined): SameSitePolicy {
+  const policy = (value?.trim() || "strict").toLowerCase();
+  if (!SAME_SITE_POLICIES.includes(policy as SameSitePolicy)) {
+    throw new Error("SESSION_SAME_SITE must be one of: strict, lax, none.");
+  }
+  return policy as SameSitePolicy;
 }

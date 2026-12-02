@@ -1,5 +1,5 @@
 import type { ErrorRequestHandler, RequestHandler } from "express";
-import { readSessionCookie, type AdminSessionStore } from "./auth/service.ts";
+import { readSessionCookie, type AdminSessions } from "./auth/service.ts";
 
 export function securityHeaders(): RequestHandler {
   return (_request, response, next) => {
@@ -40,10 +40,10 @@ export function requireTrustedOrigin(allowedOrigins: string[]): RequestHandler {
   };
 }
 
-export function requireAdmin(sessions: AdminSessionStore): RequestHandler {
-  return (request, response, next) => {
+export function requireAdmin(sessions: AdminSessions): RequestHandler {
+  return async (request, response, next) => {
     const token = readSessionCookie(request.headers.cookie);
-    if (!sessions.isActive(token)) {
+    if (!(await sessions.isActive(token))) {
       response.status(401).json({ error: "Administrator sign-in is required." });
       return;
     }

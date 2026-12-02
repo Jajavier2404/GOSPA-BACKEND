@@ -1,0 +1,22 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "la-gospa-mater-api",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-01-15",
+  "compatibility_flags": [
+    "nodejs_compat",
+    "nodejs_compat_populate_process_env",
+    "enable_nodejs_http_modules",
+    "enable_nodejs_http_server_modules"
+  ],
+  "workers_dev": true,
+  "observability": {
+    "enabled": true
+  },
+  "vars": {
+    "NODE_ENV": "production",
+    "WEB_ORIGIN": "https://REEMPLAZAR-DOMINIO-DEL-FRONT.vercel.app",
+    "SESSION_SAME_SITE": "none",
+    "CLIENT_ADDRESS_HEADER": "CF-Connecting-IP"
+  }
+}

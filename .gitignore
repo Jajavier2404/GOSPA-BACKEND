@@ -6,3 +6,6 @@ dist/
 data/products.json
 coverage/
 .neon
+.wrangler/
+.dev.vars
+.dev.vars.*

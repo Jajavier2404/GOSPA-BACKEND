@@ -110,6 +110,7 @@ before(async () => {
       sessionSecret: "test-only-session-secret-with-at-least-32-characters",
       allowedOrigins: [allowedOrigin],
       secureCookies: false,
+      sessionSameSite: "strict",
       imageStorage: {
         keyId: "test-key-id",
         applicationKey: "test-only-storage-secret",
@@ -441,6 +442,7 @@ test("image upload remains optional when Supabase storage is not configured", as
       sessionSecret: "test-only-session-secret-with-at-least-32-characters",
       allowedOrigins: [allowedOrigin],
       secureCookies: false,
+      sessionSameSite: "strict",
     },
   }));
   await new Promise<void>((resolve) => localServer.listen(0, "127.0.0.1", resolve));

@@ -78,6 +78,56 @@ POSTGRES_TEST_DATABASE_URL=postgresql://gospa:a-local-password@localhost:5432/go
 
 The test creates and drops its own schema, so it never touches the development data.
 
+## Deploying to Cloudflare Workers
+
+The API runs on Cloudflare Workers. The Worker keeps the same Express application and the same rules; only the database driver and the state that must survive between requests change.
+
+### What the Worker needs
+
+| Setting | Where | Purpose |
+| --- | --- | --- |
+| `DATABASE_URL` | Secret | The pooled Neon connection. |
+| `ADMIN_PASSWORD_HASH` | Secret | The administrator password, hashed with scrypt. |
+| `ADMIN_SESSION_SECRET` | Secret | At least 32 bytes; it signs the session cookie. |
+| `B2_KEY_ID`, `B2_APPLICATION_KEY`, `B2_BUCKET_ID`, `B2_BUCKET_NAME` | Secrets | The image bucket. Optional. |
+| `WEB_ORIGIN` | Variable | The origins allowed to call the API, separated by commas. |
+| `SESSION_SAME_SITE` | Variable | `none` while the storefront is on another domain. |
+| `CLIENT_ADDRESS_HEADER` | Variable | `CF-Connecting-IP`, the header Cloudflare adds with the address of the visitor. |
+| `NODE_ENV` | Variable | `production`, so the session cookie is always `Secure`. |
+
+The variables live in `wrangler.jsonc`. `WEB_ORIGIN` there is a placeholder: replace it with the domain of the storefront (the Vercel deployment), or set it in the Cloudflare dashboard to override it.
+
+Add the secrets once, from a terminal with the Cloudflare credentials logged in:
+
+```bash
+npx wrangler secret put DATABASE_URL
+npx wrangler secret put ADMIN_PASSWORD_HASH
+npx wrangler secret put ADMIN_SESSION_SECRET
+```
+
+The secrets never reach the browser: only the public origin of the API travels to the storefront, in `VITE_API_URL`.
+
+### Workers Builds
+
+| Field | Value |
+| --- | --- |
+| Build command | `npm install && npm run build` |
+| Deploy command | `npx wrangler deploy` |
+
+`npm run build` type-checks the code and bundles the Worker without uploading it, so a broken build never reaches production.
+
+### The sessions and the rate limiter
+
+A Worker runs many isolated instances that share nothing but the database. The administrator sessions and the sign-in attempts therefore live in Postgres, in the `admin_sessions` and `login_attempts` tables: a sign-in works from any instance and a sign-out revokes the session everywhere. The Node server uses the same tables.
+
+### The plan
+
+Workers Free allows 10 ms of CPU per request, and the scrypt password verification needs more than that. The API needs the **Workers Paid** plan to sign in; the rest of the API fits the free limits.
+
+### Running the Worker locally
+
+`npm run dev:worker` starts the Worker in the local runtime with the variables of `.dev.vars` (never committed). The migrations still run from Node: `npm run db:migrate`.
+
 ## Product image uploads
 
 Image uploads are optional. Without storage settings, administrators can continue to paste an HTTPS image URL. To enable uploads:
@@ -95,23 +145,27 @@ The service is a single monolith. There is one folder per thing the business doe
 
 ```
 src/
-  server.ts          starts the service: configuration, catalog, HTTP server
+  server.ts          starts the Node service: configuration, catalog, HTTP server
+  worker.ts          starts the Cloudflare Worker: the same app, the Neon HTTP driver
   app.ts             the Express app: shared middleware and the three routers
   config.ts          reads the environment
+  database.ts        the database port: the Node pool and the Neon HTTP driver
   middleware.ts      security headers, CORS, origin and session guards
   security.ts        password hashing and session tokens
   products/          the product catalog: read, create, update, hide
     routes.ts        the public and administrator catalog endpoints
     service.ts       the rules: validation, unique slugs, sample products
-    store.ts         reading and writing products (Postgres, or a local file)
+    postgres-store.ts  reading and writing products through the database port
+    store.ts         opens the catalog on Node: pool, migrations, samples
     postgres.ts      the connection pool and the migration runner
     migrations/      the schema changes, one file per version
   auth/              the administrator sign-in
     routes.ts        sign in, check the session, sign out
     service.ts       sessions, cookies, and the sign-in rate limit
+    postgres.ts      sessions and attempts kept in Postgres, for many instances
   images/            the product pictures
     routes.ts        the upload endpoint
-    storage.ts       the Supabase Storage bucket
+    storage.ts       the Backblaze B2 bucket
 ```
 
 **Where to change what**
@@ -150,4 +204,4 @@ The five starter items are explicitly illustrative. They contain no confirmed pr
 
 The Postgres catalog is the system of record: the catalog and its categories survive restarts and redeployments, and more than one API instance can serve them. The file store that used to back a local run without a database was removed, so there is a single source of truth and no risk of the two drifting apart.
 
-Administrator sessions and the sign-in rate limiter are still held in the process memory. With a single API instance that is fine; with several instances, replace them with a shared store before scaling out.
+The administrator sessions and the sign-in rate limiter live in Postgres too, in the `admin_sessions` and `login_attempts` tables. A deployment with many instances (a Cloudflare Worker) therefore shares them: a sign-in works from any instance and a sign-out revokes the session everywhere.

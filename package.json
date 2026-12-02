@@ -12,18 +12,24 @@
     "admin:hash": "node --experimental-strip-types src/create-session-secret.ts --password-hash",
     "admin:secret": "node --experimental-strip-types src/create-session-secret.ts",
     "db:migrate": "node --env-file-if-exists=.env --experimental-strip-types src/scripts/migrate.ts",
+    "build": "npm run typecheck && wrangler deploy --dry-run",
+    "deploy": "wrangler deploy",
+    "dev:worker": "wrangler dev",
     "test": "node --experimental-strip-types --test test/*.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@neondatabase/serverless": "1.2.2",
     "express": "5.3.0",
     "pg": "^8.16.3"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261201.1",
     "@neon/config": "^1.14.13",
     "@types/express": "5.0.6",
     "@types/node": "22.20.3",
     "@types/pg": "^8.15.5",
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "wrangler": "^4.170.0"
   }
 }

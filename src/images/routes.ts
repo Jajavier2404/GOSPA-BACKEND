@@ -1,7 +1,7 @@
 import express, { Router } from "express";
 import type { AppConfig } from "../config.ts";
 import { requireAdmin, requireTrustedOrigin } from "../middleware.ts";
-import type { AdminSessionStore } from "../auth/service.ts";
+import type { AdminSessions } from "../auth/service.ts";
 import {
   ImageUploadError,
   MAX_PRODUCT_IMAGE_BYTES,
@@ -17,7 +17,7 @@ import {
  */
 export function createImageRoutes(options: {
   config: AppConfig;
-  sessions: AdminSessionStore;
+  sessions: AdminSessions;
   storageFetch?: typeof fetch;
 }): Router {
   const { config, sessions } = options;

@@ -1,5 +1,5 @@
 import { Router } from "express";
-import type { AdminSessionStore } from "../auth/service.ts";
+import type { AdminSessions } from "../auth/service.ts";
 import { requireAdmin, requireTrustedOrigin } from "../middleware.ts";
 import {
   createCategory,
@@ -17,7 +17,7 @@ import type { ProductStore } from "./store.ts";
  */
 export function createProductRoutes(options: {
   store: ProductStore;
-  sessions: AdminSessionStore;
+  sessions: AdminSessions;
   allowedOrigins: string[];
 }): Router {
   const { store, sessions, allowedOrigins } = options;
