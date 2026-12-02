@@ -29,7 +29,7 @@
   ],
   "vars": {
     "NODE_ENV": "production",
-    "WEB_ORIGIN": "https://REEMPLAZAR-DOMINIO-DEL-FRONT.vercel.app",
+    "WEB_ORIGIN": "https://gospa-frontend-mu.vercel.app",
     "SESSION_SAME_SITE": "none",
     "CLIENT_ADDRESS_HEADER": "CF-Connecting-IP"
   }

@@ -70,8 +70,9 @@ export function readConfig(environment: NodeJS.ProcessEnv = process.env): Runtim
 
 /**
  * The storefront origins allowed to call the API. More than one origin is
- * accepted because a storefront hosted on Vercel serves a different origin for
- * every preview deployment.
+ * accepted, separated by commas, because the storefront can be served from
+ * more than one domain. Every origin is matched exactly: a preview deployment
+ * of the storefront needs its own entry.
  */
 function readAllowedOrigins(webOrigin: string | undefined): string[] {
   const configured = (webOrigin ?? "http://localhost:5173")
