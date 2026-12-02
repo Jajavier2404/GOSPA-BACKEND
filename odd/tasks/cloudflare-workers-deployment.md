@@ -202,3 +202,15 @@ work across instances in production.
 2026-12-02, pending for the human: `WEB_ORIGIN` still holds the placeholder, so the
 origin check rejects every storefront. It needs the domain of the Vercel deployment, and
 `VITE_API_URL` in Vercel needs the origin of the Worker.
+
+### L25
+2026-12-02, done: `WEB_ORIGIN` is `https://gospa-frontend-mu.vercel.app` and the Worker
+answers that origin with the credentials allowed. The storefront traffic reaches the
+Worker: the catalog and the categories answer 200.
+
+### L26
+2026-12-02, bugfix: the storefront answered 404 on every request. `VITE_API_URL` had been
+configured without the scheme, so the browser read the origin as a path of the storefront
+and asked Vercel for it. The origin is now completed with HTTPS when the scheme is
+missing, so a misconfiguration can no longer turn every request into a 404. The fix lives
+in `GOSPA-FRONTEND` (`07f6d30`) and the deployed bundle carries it.
