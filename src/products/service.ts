@@ -9,6 +9,7 @@ export interface Product {
   categoryId: string;
   categorySlug: string;
   imageUrl: string | null;
+  images: ProductImage[];
   colors: string[];
   priceCop: number | null;
   featured: boolean;
@@ -18,11 +19,17 @@ export interface Product {
   updatedAt: string;
 }
 
+export interface ProductImage {
+  url: string;
+  isPrimary: boolean;
+}
+
 export interface ProductInput {
   name: string;
   description: string;
   categoryId: string;
   imageUrl: string | null;
+  images?: ProductImage[];
   colors: string[];
   priceCop: number | null;
   featured: boolean;
@@ -78,6 +85,7 @@ export function createSampleProducts(): Product[] {
     categoryId: "",
     categorySlug: slugify(category),
     imageUrl: null,
+    images: [],
     colors,
     priceCop: null,
     featured: index === 0,
@@ -99,7 +107,24 @@ export function validateProductInput(value: unknown): ProductInput | undefined {
   if (!colors.every((color) => typeof color === "string" && color.trim().length > 0 && color.trim().length <= 40)) {
     return undefined;
   }
-  if (imageUrl !== null && (typeof imageUrl !== "string" || !isHttpsUrl(imageUrl))) return undefined;
+  if (imageUrl !== null && (typeof imageUrl !== "string" || !isAcceptedImageReference(imageUrl))) return undefined;
+  let images: ProductImage[];
+  if (candidate.images === undefined) {
+    images = imageUrl === null ? [] : [{ url: (imageUrl as string).trim(), isPrimary: true }];
+  } else {
+    if (!Array.isArray(candidate.images) || candidate.images.length > 5) return undefined;
+    images = [];
+    for (const image of candidate.images) {
+      if (!image || typeof image !== "object" || Array.isArray(image)) return undefined;
+      const candidateImage = image as Record<string, unknown>;
+      if (typeof candidateImage.url !== "string" || !isAcceptedImageReference(candidateImage.url)) return undefined;
+      if (typeof candidateImage.isPrimary !== "boolean") return undefined;
+      images.push({ url: candidateImage.url.trim(), isPrimary: candidateImage.isPrimary });
+    }
+    const primaryCount = images.filter((image) => image.isPrimary).length;
+    if (images.length > 0 && primaryCount !== 1) return undefined;
+    if (images.length === 0 && imageUrl !== null) return undefined;
+  }
   if (priceCop !== null && (!Number.isSafeInteger(priceCop) || (priceCop as number) < 0)) return undefined;
   if (candidate.featured !== undefined && typeof candidate.featured !== "boolean") return undefined;
   if (candidate.active !== undefined && typeof candidate.active !== "boolean") return undefined;
@@ -108,7 +133,8 @@ export function validateProductInput(value: unknown): ProductInput | undefined {
     name: name.trim(),
     description: description.trim(),
     categoryId: categoryId.trim(),
-    imageUrl: imageUrl === null ? null : (imageUrl as string).trim(),
+    imageUrl: images.find((image) => image.isPrimary)?.url ?? null,
+    images,
     colors: colors.map((color) => (color as string).trim()),
     priceCop: priceCop === null ? null : priceCop as number,
     featured: candidate.featured === true,
@@ -138,10 +164,13 @@ export function createProduct(input: ProductInput, existing: Product[] = [], pre
     ? previous.slug
     : uniqueSlug(baseSlug, existing, previous?.id);
   const now = new Date().toISOString();
+  const images = input.images ?? (input.imageUrl ? [{ url: input.imageUrl, isPrimary: true }] : []);
   return {
     id: previous?.id ?? randomUUID(),
     slug,
     ...input,
+    imageUrl: images.find((image) => image.isPrimary)?.url ?? null,
+    images,
     category: previous?.category ?? "",
     categorySlug: previous?.categorySlug ?? "",
     createdAt: previous?.createdAt ?? now,
@@ -195,4 +224,12 @@ function isHttpsUrl(value: string): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * A picture is either an address on the internet or the key of a file in the
+ * private storage bucket, which the API serves.
+ */
+function isAcceptedImageReference(value: string): boolean {
+  return isHttpsUrl(value) || /^b2:catalog\/[A-Za-z0-9._-]+$/.test(value);
 }

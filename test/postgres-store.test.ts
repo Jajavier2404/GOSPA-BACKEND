@@ -15,22 +15,37 @@ import { PostgresProductStore } from "../src/products/store.ts";
 
 const connectionString = process.env.POSTGRES_TEST_DATABASE_URL?.trim();
 
+test("the product gallery migration backfills legacy images and limits each product to five", async () => {
+  const migration = (await readMigrations()).find(({ version }) => version === "003_product_images");
+  assert.ok(migration);
+  assert.match(migration.sql, /SET images = jsonb_build_array\(jsonb_build_object\('url', image_url, 'isPrimary', true\)\)\s+WHERE image_url IS NOT NULL/);
+  assert.match(migration.sql, /jsonb_array_length\(images\) <= 5/);
+});
+
 test("the postgres catalog applies migrations and round-trips products and categories", { skip: connectionString ? false : "POSTGRES_TEST_DATABASE_URL is not configured" }, async () => {
   const schema = `gospa_test_${randomUUID().replace(/-/g, "")}`;
   const pool = new Pool({ connectionString: connectionString as string, options: `-c search_path=${schema}` });
   try {
     await pool.query(`CREATE SCHEMA ${schema}`);
 
-    const executed = await runMigrations(pool, await readMigrations());
+    const migrations = await readMigrations();
+    const galleryMigration = migrations.filter(({ version }) => version === "003_product_images");
+    assert.equal(galleryMigration.length, 1);
+    const executed = await runMigrations(pool, migrations.filter(({ version }) => version !== "003_product_images"));
     assert.deepEqual(executed, ["001_create_products", "002_categories"]);
-    assert.deepEqual(await runMigrations(pool, await readMigrations()), []);
 
     const store = new PostgresProductStore(pool);
     await store.ensureSeeded();
+    await pool.query(
+      `INSERT INTO products (id, slug, name, description, category_id, image_url, colors, price_cop, featured, active, sample)
+       VALUES ('legacy-image', 'legacy-image', 'Producto anterior', 'Producto existente.', 'cat-devocionales', 'https://images.example/legacy.jpg', '["Azul"]'::jsonb, NULL, false, true, false)`,
+    );
+    assert.deepEqual(await runMigrations(pool, galleryMigration), ["003_product_images"]);
+    assert.deepEqual(await runMigrations(pool, migrations), []);
     const seeded = await store.list();
-    assert.equal(seeded.length, 5);
-    assert.ok(seeded.every((product) => product.sample && product.priceCop === null));
-    assert.deepEqual(seeded.map((product) => product.slug), [
+    assert.equal(seeded.length, 6);
+    assert.ok(seeded.filter((product) => product.sample).every((product) => product.priceCop === null));
+    assert.deepEqual(seeded.filter((product) => product.sample).map((product) => product.slug), [
       "rosario-de-muestra",
       "medalla-de-muestra",
       "pulsera-de-muestra",
@@ -38,6 +53,8 @@ test("the postgres catalog applies migrations and round-trips products and categ
       "aretes-de-muestra",
     ]);
     assert.ok(seeded.every((product) => product.category.length > 0 && product.categoryId.length > 0));
+    const legacyImageProduct = await store.findBySlug("legacy-image");
+    assert.deepEqual(legacyImageProduct?.images, [{ url: "https://images.example/legacy.jpg", isPrimary: true }]);
 
     const categories = await store.listCategories();
     assert.deepEqual(categories.map((category) => category.name), ["Devocionales", "Collares", "Pulseras", "Aretes"]);
@@ -50,6 +67,7 @@ test("the postgres catalog applies migrations and round-trips products and categ
     assert.deepEqual(found.colors, ["Azul", "Dorado"]);
     assert.equal(found.category, "Devocionales");
     assert.equal(found.categorySlug, "devocionales");
+    assert.deepEqual(found.images, []);
     assert.equal(await store.findBySlug("no-existe"), undefined);
 
     const created = createProduct({
@@ -57,6 +75,10 @@ test("the postgres catalog applies migrations and round-trips products and categ
       description: "Pieza de prueba.",
       categoryId: devocionales.id,
       imageUrl: null,
+      images: [
+        { url: "https://images.example/front.jpg", isPrimary: false },
+        { url: "b2:catalog/back.jpg", isPrimary: true },
+      ],
       colors: ["Plata"],
       priceCop: 45000,
       featured: false,
@@ -69,6 +91,8 @@ test("the postgres catalog applies migrations and round-trips products and categ
     assert.deepEqual(stored.colors, ["Plata"]);
     assert.equal(stored.category, "Devocionales");
     assert.equal(stored.categoryId, devocionales.id);
+    assert.equal(stored.imageUrl, "b2:catalog/back.jpg");
+    assert.deepEqual(stored.images, created.images);
 
     await assert.rejects(
       () => store.create({ ...created, id: "another-id" }),
@@ -95,7 +119,7 @@ test("the postgres catalog applies migrations and round-trips products and categ
     assert.ok(!(await store.listCategories({ activeOnly: true })).some((item) => item.id === savedCategory.id));
 
     await store.ensureSeeded();
-    assert.equal((await store.list()).length, 6);
+    assert.equal((await store.list()).length, 7);
   } finally {
     await pool.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
     await pool.end();

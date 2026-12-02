@@ -6,12 +6,14 @@ import {
   ImageUploadError,
   MAX_PRODUCT_IMAGE_BYTES,
   PRODUCT_IMAGE_TYPES,
+  readProductImage,
+  STORAGE_KEY_PREFIX,
   uploadProductImage,
 } from "./storage.ts";
 
 /**
- * The image upload endpoint. It accepts one picture from an authenticated
- * administrator and stores it in the configured bucket.
+ * The picture endpoints: the administrator upload and the address the
+ * storefront uses to show a picture that lives in the private bucket.
  */
 export function createImageRoutes(options: {
   config: AppConfig;
@@ -23,6 +25,30 @@ export function createImageRoutes(options: {
   const router = Router();
   const trustedOrigin = requireTrustedOrigin(config.allowedOrigins);
   const adminOnly = requireAdmin(sessions);
+
+  // The storefront asks here for the pictures. The bucket stays private: the
+  // API reads the file with its own credentials and serves it.
+  router.get("/api/images/*key", async (request, response) => {
+    const storage = config.imageStorage;
+    if (!storage) {
+      response.status(404).json({ error: "Image storage is not configured." });
+      return;
+    }
+    const rawKey = request.params.key;
+    const key = decodeURIComponent(Array.isArray(rawKey) ? rawKey.join("/") : rawKey);
+    try {
+      const { bytes, contentType } = await readProductImage(storage, key, storageFetch);
+      response.setHeader("Content-Type", contentType);
+      response.setHeader("Cache-Control", "public, max-age=86400, immutable");
+      response.send(bytes);
+    } catch (error) {
+      if (error instanceof ImageUploadError) {
+        response.status(error.status).json({ error: error.message });
+        return;
+      }
+      response.status(502).json({ error: "The image could not be read from storage." });
+    }
+  });
 
   router.post(
     "/api/admin/product-images",
@@ -44,13 +70,13 @@ export function createImageRoutes(options: {
         return;
       }
       try {
-        const imageUrl = await uploadProductImage(
+        const imageKey = await uploadProductImage(
           storage,
           request.body,
           request.get("content-type") ?? "",
           storageFetch,
         );
-        response.status(201).json({ imageUrl });
+        response.status(201).json({ imageUrl: imageKey, prefix: STORAGE_KEY_PREFIX });
       } catch (error) {
         if (error instanceof ImageUploadError) {
           response.status(error.status).json({ error: error.message });

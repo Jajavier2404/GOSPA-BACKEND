@@ -33,6 +33,45 @@ test("input validation rejects unsafe image protocols, malformed colors, and a m
   assert.equal(validateProductInput({ ...valid, categoryId: undefined }), undefined);
 });
 
+test("product validation supports at most five images and derives the legacy primary image URL", () => {
+  const valid = {
+    name: "Medalla",
+    description: "Pieza ilustrativa.",
+    categoryId: "cat-devocionales",
+    imageUrl: null,
+    colors: ["Azul"],
+    priceCop: null,
+  };
+  const images = [
+    { url: "https://images.example/front.jpg", isPrimary: false },
+    { url: "b2:catalog/back.jpg", isPrimary: true },
+  ];
+  const parsed = validateProductInput({ ...valid, images });
+  assert.deepEqual(parsed?.images, images);
+  assert.equal(parsed?.imageUrl, images[1].url);
+
+  const fiveImages = Array.from({ length: 5 }, (_, index) => ({
+    url: `https://images.example/${index}.jpg`,
+    isPrimary: index === 2,
+  }));
+  assert.equal(validateProductInput({ ...valid, images: fiveImages })?.images?.length, 5);
+  assert.equal(validateProductInput({ ...valid, images: [...fiveImages, { url: "https://images.example/6.jpg", isPrimary: false }] }), undefined);
+  assert.equal(validateProductInput({ ...valid, images: images.map((image) => ({ ...image, isPrimary: false })) }), undefined);
+  assert.equal(validateProductInput({ ...valid, images: [...images, { ...images[0], isPrimary: true }] }), undefined);
+});
+
+test("legacy single-image product input becomes a one-image primary gallery", () => {
+  const parsed = validateProductInput({
+    name: "Medalla",
+    description: "Pieza ilustrativa.",
+    categoryId: "cat-devocionales",
+    imageUrl: "b2:catalog/front.jpg",
+    colors: ["Azul"],
+    priceCop: null,
+  });
+  assert.deepEqual(parsed?.images, [{ url: "b2:catalog/front.jpg", isPrimary: true }]);
+});
+
 test("product slugs stay unique and readable", () => {
   const existing = createSampleProducts();
   const first = createProduct({

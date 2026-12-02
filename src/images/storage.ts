@@ -14,12 +14,21 @@ export interface ImageStorageConfig {
 export const MAX_PRODUCT_IMAGE_BYTES = 5 * 1024 * 1024;
 export const PRODUCT_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
+/**
+ * A picture stored in the bucket is kept in the catalog as its key, marked
+ * with this prefix, and the API turns it into a served address. The bucket
+ * itself stays private: Backblaze only offers public buckets on paid plans.
+ */
+export const STORAGE_KEY_PREFIX = "b2:";
+
 const B2_AUTHORIZE_URL = "https://api.backblazeb2.com/b2api/v4/b2_authorize_account";
+const DOWNLOAD_AUTHORIZATION_TTL_MS = 50 * 60 * 1000;
 
 interface B2Account {
   authorizationToken: string;
   apiUrl: string;
   downloadUrl: string;
+  expiresAt: number;
 }
 
 interface B2UploadTarget {
@@ -35,9 +44,8 @@ export function getImageExtension(buffer: Buffer, contentType: string): string |
 }
 
 /**
- * Uploads one picture to the bucket and returns the public address of the
- * file. The bucket must allow public reads, because the storefront serves
- * these pictures to visitors.
+ * Uploads one picture to the bucket and returns the key the catalog keeps.
+ * The file is never public: the API serves it.
  */
 export async function uploadProductImage(
   storage: ImageStorageConfig,
@@ -68,11 +76,46 @@ export async function uploadProductImage(
   if (!uploaded.ok) {
     throw new ImageUploadError("The image could not be saved to storage. Check the bucket configuration.", 502);
   }
-  return `${account.downloadUrl}/file/${storage.bucketId}/${fileName}`;
+  return `${STORAGE_KEY_PREFIX}${fileName}`;
 }
+
+/**
+ * Reads one picture from the private bucket so the API can serve it.
+ */
+export async function readProductImage(
+  storage: ImageStorageConfig,
+  key: string,
+  storageFetch: typeof fetch = fetch,
+): Promise<{ bytes: Buffer; contentType: string }> {
+  const fileName = key.startsWith(STORAGE_KEY_PREFIX) ? key.slice(STORAGE_KEY_PREFIX.length) : key;
+  const account = await authorizeAccount(storage, storageFetch);
+  const authorization = await getDownloadAuthorization(account, storage.bucketId, storageFetch);
+  const url = `${account.downloadUrl}/file/${storage.bucketName}/${encodeURI(fileName)}?Authorization=${encodeURIComponent(authorization.authorizationToken)}`;
+  let response: Response;
+  try {
+    response = await storageFetch(url);
+  } catch {
+    throw new ImageUploadError("The image could not be read from storage. Try again.", 502);
+  }
+  if (!response.ok) {
+    throw new ImageUploadError("The image could not be read from storage. Try again.", response.status === 404 ? 404 : 502);
+  }
+  const bytes = Buffer.from(await response.arrayBuffer());
+  return { bytes, contentType: contentTypeFor(fileName) };
+}
+
+export function contentTypeFor(fileName: string): string {
+  if (fileName.endsWith(".png")) return "image/png";
+  if (fileName.endsWith(".webp")) return "image/webp";
+  return "image/jpeg";
+}
+
+let cachedAccount: B2Account | undefined;
+let cachedDownload: { authorizationToken: string; expiresAt: number } | undefined;
 
 /** Step one: exchange the application key for an account token. */
 async function authorizeAccount(storage: ImageStorageConfig, storageFetch: typeof fetch): Promise<B2Account> {
+  if (cachedAccount && cachedAccount.expiresAt > Date.now()) return cachedAccount;
   const credentials = Buffer.from(`${storage.keyId}:${storage.applicationKey}`).toString("base64");
   let response: Response;
   try {
@@ -96,7 +139,13 @@ async function authorizeAccount(storage: ImageStorageConfig, storageFetch: typeo
   if (!payload.authorizationToken || !apiUrl || !downloadUrl) {
     throw new ImageUploadError("The image could not be saved to storage. Check the bucket configuration.", 502);
   }
-  return { authorizationToken: payload.authorizationToken, apiUrl, downloadUrl };
+  cachedAccount = {
+    authorizationToken: payload.authorizationToken,
+    apiUrl,
+    downloadUrl,
+    expiresAt: Date.now() + 23 * 60 * 60 * 1000,
+  };
+  return cachedAccount;
 }
 
 /** Step two: ask for a one-time upload address for the bucket. */
@@ -119,6 +168,33 @@ async function getUploadTarget(account: B2Account, bucketId: string, storageFetc
     throw new ImageUploadError("The image could not be saved to storage. Check the bucket configuration.", 502);
   }
   return { uploadUrl: payload.uploadUrl, authorizationToken: payload.authorizationToken };
+}
+
+/** Step three: ask for a temporary authorization to read the private files. */
+async function getDownloadAuthorization(account: B2Account, bucketId: string, storageFetch: typeof fetch): Promise<{ authorizationToken: string; expiresAt: number }> {
+  if (cachedDownload && cachedDownload.expiresAt > Date.now()) return cachedDownload;
+  let response: Response;
+  try {
+    response = await storageFetch(`${account.apiUrl}/b2api/v4/b2_get_download_authorization`, {
+      method: "POST",
+      headers: { Authorization: account.authorizationToken, "Content-Type": "application/json" },
+      body: JSON.stringify({ bucketId, fileNamePrefix: "catalog/", validDurationInSeconds: 3600 }),
+    });
+  } catch {
+    throw new ImageUploadError("The image could not be read from storage. Try again.", 502);
+  }
+  if (!response.ok) {
+    throw new ImageUploadError("The image could not be read from storage. Try again.", 502);
+  }
+  const payload = await response.json() as { authorizationToken?: string };
+  if (!payload.authorizationToken) {
+    throw new ImageUploadError("The image could not be read from storage. Try again.", 502);
+  }
+  cachedDownload = {
+    authorizationToken: payload.authorizationToken,
+    expiresAt: Date.now() + DOWNLOAD_AUTHORIZATION_TTL_MS,
+  };
+  return cachedDownload;
 }
 
 export class ImageUploadError extends Error {

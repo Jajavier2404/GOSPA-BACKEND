@@ -6,6 +6,7 @@ import {
   createSampleProducts,
   type Category,
   type Product,
+  type ProductImage,
 } from "./service.ts";
 
 const UNIQUE_VIOLATION = "23505";
@@ -49,6 +50,7 @@ interface ProductRow {
   category_id: string;
   category_slug: string;
   image_url: string | null;
+  images: ProductImage[] | string | undefined;
   colors: string[];
   price_cop: number | null;
   featured: boolean;
@@ -70,7 +72,7 @@ interface CategoryRow {
 
 const SELECT_PRODUCTS = `
   SELECT p.id, p.slug, p.name, p.description, p.category_id, c.name AS category, c.slug AS category_slug,
-         p.image_url, p.colors, p.price_cop, p.featured, p.active, p.sample, p.created_at, p.updated_at
+          p.image_url, p.images, p.colors, p.price_cop, p.featured, p.active, p.sample, p.created_at, p.updated_at
   FROM products p
   JOIN categories c ON c.id = p.category_id
 `;
@@ -102,9 +104,9 @@ export class PostgresProductStore implements ProductStore {
   async create(product: Product): Promise<Product> {
     try {
       const result = await this.pool.query<ProductRow>(
-        `INSERT INTO products (id, slug, name, description, category_id, image_url, colors, price_cop, featured, active, sample, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10, $11, $12, $13)
-         RETURNING id, slug, name, description, category_id, image_url, colors, price_cop, featured, active, sample, created_at, updated_at`,
+        `INSERT INTO products (id, slug, name, description, category_id, image_url, images, colors, price_cop, featured, active, sample, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9, $10, $11, $12, $13, $14)
+         RETURNING id, slug, name, description, category_id, image_url, images, colors, price_cop, featured, active, sample, created_at, updated_at`,
         [
           product.id,
           product.slug,
@@ -112,6 +114,7 @@ export class PostgresProductStore implements ProductStore {
           product.description,
           product.categoryId,
           product.imageUrl,
+          JSON.stringify(product.images),
           JSON.stringify(product.colors),
           product.priceCop,
           product.featured,
@@ -132,9 +135,9 @@ export class PostgresProductStore implements ProductStore {
     try {
       const result = await this.pool.query(
         `UPDATE products
-         SET slug = $2, name = $3, description = $4, category_id = $5, image_url = $6,
-             colors = $7::jsonb, price_cop = $8, featured = $9, active = $10, sample = $11,
-             updated_at = $12
+         SET slug = $2, name = $3, description = $4, category_id = $5, image_url = $6, images = $7::jsonb,
+             colors = $8::jsonb, price_cop = $9, featured = $10, active = $11, sample = $12,
+             updated_at = $13
          WHERE id = $1
          RETURNING slug`,
         [
@@ -144,6 +147,7 @@ export class PostgresProductStore implements ProductStore {
           product.description,
           product.categoryId,
           product.imageUrl,
+          JSON.stringify(product.images),
           JSON.stringify(product.colors),
           product.priceCop,
           product.featured,
@@ -246,8 +250,8 @@ export class PostgresProductStore implements ProductStore {
         });
       }
       await this.pool.query(
-        `INSERT INTO products (id, slug, name, description, category_id, image_url, colors, price_cop, featured, active, sample, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10, $11, $12, $13)
+        `INSERT INTO products (id, slug, name, description, category_id, image_url, images, colors, price_cop, featured, active, sample, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9, $10, $11, $12, $13, $14)
          ON CONFLICT (id) DO NOTHING`,
         [
           sample.id,
@@ -256,6 +260,7 @@ export class PostgresProductStore implements ProductStore {
           sample.description,
           category.id,
           sample.imageUrl,
+          JSON.stringify(sample.images),
           JSON.stringify(sample.colors),
           sample.priceCop,
           sample.featured,
@@ -311,6 +316,7 @@ async function applyMigrations(pool: Pool, migrationConnectionString?: string): 
 }
 
 function toProduct(row: ProductRow): Product {
+  const images = readProductImages(row.images, row.image_url);
   return {
     id: row.id,
     slug: row.slug,
@@ -319,7 +325,8 @@ function toProduct(row: ProductRow): Product {
     category: row.category,
     categoryId: row.category_id,
     categorySlug: row.category_slug,
-    imageUrl: row.image_url,
+    imageUrl: images.find((image) => image.isPrimary)?.url ?? row.image_url,
+    images,
     colors: Array.isArray(row.colors) ? row.colors.map(String) : [],
     priceCop: row.price_cop,
     featured: row.featured,
@@ -328,6 +335,27 @@ function toProduct(row: ProductRow): Product {
     createdAt: toIsoString(row.created_at),
     updatedAt: toIsoString(row.updated_at),
   };
+}
+
+function readProductImages(value: ProductRow["images"], legacyImageUrl: string | null): ProductImage[] {
+  let images: unknown = value;
+  if (typeof images === "string") {
+    try {
+      images = JSON.parse(images);
+    } catch {
+      images = [];
+    }
+  }
+  if (Array.isArray(images)) {
+    const valid = images.filter((image): image is ProductImage =>
+      Boolean(image)
+      && typeof image === "object"
+      && typeof (image as ProductImage).url === "string"
+      && typeof (image as ProductImage).isPrimary === "boolean",
+    );
+    if (valid.length > 0) return valid;
+  }
+  return legacyImageUrl ? [{ url: legacyImageUrl, isPrimary: true }] : [];
 }
 
 function toCategory(row: CategoryRow): Category {

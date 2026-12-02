@@ -16,6 +16,7 @@ const activeProduct: Product = {
   categoryId: "cat-devocional",
   categorySlug: "devocional",
   imageUrl: null,
+  images: [],
   colors: ["Azul"],
   priceCop: null,
   featured: true,
@@ -196,7 +197,11 @@ test("admin login, origin check, sessions, and product CRUD enforce server-side 
       categoryId: "cat-devocional",
       colors: ["Azul", "Dorado"],
       priceCop: null,
-      imageUrl: null,
+      imageUrl: "b2:catalog/front.png",
+      images: [
+        { url: "b2:catalog/front.png", isPrimary: true },
+        { url: "https://images.example/detail.jpg", isPrimary: false },
+      ],
       featured: false,
       active: true,
     }),
@@ -205,6 +210,8 @@ test("admin login, origin check, sessions, and product CRUD enforce server-side 
   const created = await createdResponse.json() as Product;
   assert.equal(created.name, "Medalla de muestra");
   assert.match(created.slug, /^medalla-de-muestra/);
+  assert.equal(created.imageUrl, "b2:catalog/front.png");
+  assert.equal(created.images.length, 2);
 
   const invalidProduct = await fetch(`${baseUrl}/api/admin/products`, {
     method: "POST",
@@ -241,6 +248,7 @@ test("admin login, origin check, sessions, and product CRUD enforce server-side 
       colors: created.colors,
       priceCop: created.priceCop,
       imageUrl: created.imageUrl,
+      images: created.images,
       featured: created.featured,
       active: false,
     }),
@@ -353,7 +361,7 @@ test("product image uploads require admin access and send safe image bytes to Ba
   });
   assert.equal(upload.status, 201);
   const result = await upload.json() as { imageUrl: string };
-  assert.match(result.imageUrl, /^https:\/\/f005\.backblazeb2\.com\/file\/20086f2b9bf3393da82c031c\/catalog\/[0-9a-f-]+\.png$/);
+  assert.match(result.imageUrl, /^b2:catalog\/[0-9a-f-]+\.png$/);
 
   const authorize = storageRequests.find((request) => request.url.includes("b2_authorize_account"));
   assert.ok(authorize);
