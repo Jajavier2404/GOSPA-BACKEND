@@ -6,7 +6,10 @@ import { createApp } from "./app.ts";
 import { readConfig } from "./config.ts";
 import { NeonCatalogDatabase } from "./database.ts";
 import { PostgresAdminSessions, PostgresLoginThrottle } from "./auth/postgres.ts";
+import type { PasswordVerifier } from "./auth/password.ts";
 import { PostgresProductStore } from "./products/postgres-store.ts";
+
+export { PasswordVerifier } from "./auth/password-object.ts";
 
 /**
  * The Cloudflare Worker entry point.
@@ -15,6 +18,11 @@ import { PostgresProductStore } from "./products/postgres-store.ts";
  * database driver and the state that must survive between requests change:
  * the catalog, the sessions, and the sign-in attempts all live in Postgres,
  * because a Worker runs many instances that share nothing but the database.
+ *
+ * The password check moves to a Durable Object. Verifying the scrypt hash
+ * costs about 30 ms of CPU and the Workers Free plan allows 10 ms per
+ * request, so the request that receives the password stays cheap and the
+ * check happens where there is CPU to spare.
  *
  * The configuration comes from the Worker variables and secrets, so nothing
  * private ever reaches the browser.
@@ -28,18 +36,47 @@ if (!config.databaseUrl) {
 }
 
 const database = new NeonCatalogDatabase(config.databaseUrl);
+const bindings = env as unknown as WorkerBindings;
 
 const app = createApp({
   store: new PostgresProductStore(database),
   config,
   sessions: new PostgresAdminSessions(database, config.sessionSecret),
   throttle: new PostgresLoginThrottle(database),
+  passwordVerifier: createPasswordVerifier(bindings),
 });
 
 const server = createServer(app);
 server.listen(PORT);
 
 export default httpServerHandler({ port: PORT });
+
+interface WorkerBindings {
+  PASSWORD_VERIFIER: DurableObjectNamespace;
+}
+
+/**
+ * The verifier that asks the Durable Object to check the password.
+ *
+ * The stub is taken inside the request: a Worker cannot open a Durable Object
+ * while it starts, only while it handles a request.
+ */
+function createPasswordVerifier(bindings: WorkerBindings): PasswordVerifier {
+  return {
+    async verify(password: string, hash: string): Promise<boolean> {
+      const namespace = bindings.PASSWORD_VERIFIER;
+      const stub = namespace.get(namespace.idFromName("administrator"));
+      const response = await stub.fetch("https://password-verifier/verify", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ password, hash }),
+      });
+      if (!response.ok) return false;
+      const result = await response.json() as { valid?: unknown };
+      return result.valid === true;
+    },
+  };
+}
 
 /**
  * The variables and the secrets of the Worker, merged with the process

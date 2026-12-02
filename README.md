@@ -120,9 +120,15 @@ The secrets never reach the browser: only the public origin of the API travels t
 
 A Worker runs many isolated instances that share nothing but the database. The administrator sessions and the sign-in attempts therefore live in Postgres, in the `admin_sessions` and `login_attempts` tables: a sign-in works from any instance and a sign-out revokes the session everywhere. The Node server uses the same tables.
 
+### The password check
+
+Verifying the scrypt hash of the administrator password costs about 30 ms of CPU, and the Workers Free plan allows 10 ms per request. The check therefore happens in a **Durable Object** (`src/auth/password-object.ts`), which has its own CPU budget: the request that carries the password stays cheap, and the password never leaves Cloudflare. The Durable Object is declared in `wrangler.jsonc` and its migration is applied by `wrangler deploy`.
+
+The Node server has no such limit, so it verifies the password in place. Both runtimes share the same `PasswordVerifier` contract.
+
 ### The plan
 
-Workers Free allows 10 ms of CPU per request, and the scrypt password verification needs more than that. The API needs the **Workers Paid** plan to sign in; the rest of the API fits the free limits.
+Everything above fits the **Workers Free** plan: the storefront, the catalog, the images, and the administrator panel. The paid plan is only needed if the catalog ever grows enough to want more CPU per request.
 
 ### Running the Worker locally
 
@@ -163,6 +169,8 @@ src/
     routes.ts        sign in, check the session, sign out
     service.ts       sessions, cookies, and the sign-in rate limit
     postgres.ts      sessions and attempts kept in Postgres, for many instances
+    password.ts      the password check, as a contract
+    password-object.ts  the Durable Object that runs the scrypt check
   images/            the product pictures
     routes.ts        the upload endpoint
     storage.ts       the Backblaze B2 bucket

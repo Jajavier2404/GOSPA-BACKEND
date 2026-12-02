@@ -1,7 +1,8 @@
 import { Router, type Request } from "express";
 import type { AppConfig } from "../config.ts";
 import { requireAdmin, requireTrustedOrigin } from "../middleware.ts";
-import { safeEqual, verifyPassword } from "../security.ts";
+import { safeEqual } from "../security.ts";
+import type { PasswordVerifier } from "./password.ts";
 import { readSessionCookie, serializeSessionCookie, type AdminSessions, type LoginThrottle } from "./service.ts";
 
 /**
@@ -11,8 +12,9 @@ export function createAuthRoutes(options: {
   config: AppConfig;
   sessions: AdminSessions;
   throttle: LoginThrottle;
+  passwordVerifier: PasswordVerifier;
 }): Router {
-  const { config, sessions, throttle } = options;
+  const { config, sessions, throttle, passwordVerifier } = options;
   const router = Router();
   const trustedOrigin = requireTrustedOrigin(config.allowedOrigins);
   const adminOnly = requireAdmin(sessions);
@@ -30,7 +32,7 @@ export function createAuthRoutes(options: {
     const username = attempt.username;
     const password = attempt.password;
     const usernameMatches = typeof username === "string" && safeEqual(username, config.adminUsername);
-    const passwordMatches = typeof password === "string" && verifyPassword(password, config.adminPasswordHash);
+    const passwordMatches = typeof password === "string" && await passwordVerifier.verify(password, config.adminPasswordHash);
     if (!usernameMatches || !passwordMatches) {
       await throttle.recordFailure(clientKey);
       response.status(401).json({ error: "Invalid username or password." });

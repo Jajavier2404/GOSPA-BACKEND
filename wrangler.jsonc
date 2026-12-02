@@ -13,6 +13,20 @@
   "observability": {
     "enabled": true
   },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "PASSWORD_VERIFIER",
+        "class_name": "PasswordVerifier"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["PasswordVerifier"]
+    }
+  ],
   "vars": {
     "NODE_ENV": "production",
     "WEB_ORIGIN": "https://REEMPLAZAR-DOMINIO-DEL-FRONT.vercel.app",

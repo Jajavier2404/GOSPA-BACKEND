@@ -48,6 +48,7 @@ only the public backend origin travels in `VITE_API_URL`.
 | T4 Cross-origin session cookie and client address behind the edge | S4 | inline | done | `6df9d68` |
 | T5 Frontend uses the backend origin for calls, pictures and uploads | S2 | delegated | done | GOSPA-FRONTEND `7ffc2fc` |
 | T6 Deployment documentation for both repositories | S1, S3, S5 | inline | done | `6df9d68` |
+| T7 The password check runs in a Durable Object, so the Free plan can sign in | S4 | inline | done | pending |
 
 Route note: T5 was delegated to a worker because the storefront wiring is an
 independent unit of behavior with its own tests. T1 to T4 stayed inline: they
@@ -134,3 +135,29 @@ still reject anything but an absolute URL.
 `WEB_ORIGIN` placeholder in `wrangler.jsonc` must be replaced with the Vercel domain, and
 `VITE_API_URL` in Vercel must point at the Worker origin. The sign-in needs the Workers
 Paid plan.
+
+### L17
+2026-12-02, user: "es que lo que no me gusta de render es que se apaga a los 15 minutos
+entonces si alguien quiere ver algo de el catalogo en cualquier instancia no va a mostrar
+los articulos hasta despues de 15 o 30 segundos". The Render free tier sleeps the instance
+and the first visitor waits. Workers have no such sleep, so the storefront stays there. The
+plan question stays open: the sign-in has to fit in 10 ms of CPU.
+
+### L18
+2026-12-02, evidence: `scrypt` was measured inside the Cloudflare runtime: 30 ms of CPU,
+against the 10 ms that the Workers Free plan allows per request. A Durable Object has its
+own CPU budget, and the CPU of a subrequest does not count against the caller, so the
+password check moves there. The password never leaves Cloudflare.
+
+### L19
+2026-12-02, verification: the login through the Durable Object was run in the local
+runtime: the sign-in answers 200 with `lgm_admin=...; HttpOnly; SameSite=None; Secure`,
+the session answers 200, the sign-out answers 204, and the session answers 401
+afterwards. The Durable Object is declared in `wrangler.jsonc` with its migration, so
+`wrangler deploy` applies it.
+
+### L20
+2026-12-02, pending for the human: the split of the CPU budget between the Worker and the
+Durable Object is the documented behavior, but only a real deployment on the Free plan
+proves it. The sign-in is the test: if it answers with a CPU limit error, the plan has to be
+the paid one.
