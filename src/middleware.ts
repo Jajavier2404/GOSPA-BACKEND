@@ -1,4 +1,4 @@
-import type { ErrorRequestHandler, RequestHandler } from "express";
+import type { ErrorRequestHandler, Request, RequestHandler } from "express";
 import { readSessionCookie, type AdminSessions } from "./auth/service.ts";
 
 export function securityHeaders(): RequestHandler {
@@ -21,7 +21,7 @@ export function crossOriginHeaders(allowedOrigins: string[]): RequestHandler {
     }
     if (request.method === "OPTIONS") {
       response.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS");
-      response.setHeader("Access-Control-Allow-Headers", "Content-Type");
+      response.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
       response.status(204).end();
       return;
     }
@@ -42,13 +42,30 @@ export function requireTrustedOrigin(allowedOrigins: string[]): RequestHandler {
 
 export function requireAdmin(sessions: AdminSessions): RequestHandler {
   return async (request, response, next) => {
-    const token = readSessionCookie(request.headers.cookie);
+    const token = readSessionToken(request);
     if (!(await sessions.isActive(token))) {
       response.status(401).json({ error: "Administrator sign-in is required." });
       return;
     }
     next();
   };
+}
+
+/**
+ * The session of the request.
+ *
+ * The cookie is the primary way to carry it, and it stays out of the reach of
+ * the page. A browser that refuses to send cookies between two domains can
+ * carry the same session in the `Authorization` header instead.
+ */
+function readSessionToken(request: Request): string | undefined {
+  const cookie = readSessionCookie(request.headers.cookie);
+  if (cookie) return cookie;
+  const header = request.get("authorization");
+  if (!header) return undefined;
+  const [scheme, value] = header.split(" ");
+  if (!value || scheme.toLowerCase() !== "bearer") return undefined;
+  return value.trim() || undefined;
 }
 
 export function errorHandler(): ErrorRequestHandler {

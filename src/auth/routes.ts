@@ -48,7 +48,9 @@ export function createAuthRoutes(options: {
       return;
     }
     response.setHeader("Set-Cookie", serializeSessionCookie(token, config));
-    response.json({ authenticated: true });
+    // The token also travels in the body: a browser that blocks the cookies
+    // between two domains carries the session with it.
+    response.json({ authenticated: true, token });
   });
 
   router.get("/api/admin/session", adminOnly, (_request, response) => {

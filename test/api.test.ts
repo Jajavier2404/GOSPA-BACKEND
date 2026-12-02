@@ -469,6 +469,45 @@ test("image upload remains optional when Supabase storage is not configured", as
   }
 });
 
+test("the session also travels in the authorization header, for the browsers that block the cookies between domains", async () => {
+  const login = await fetch(`${baseUrl}/api/admin/login`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: allowedOrigin },
+    body: JSON.stringify({ username: "admin", password: "test-only-strong-password" }),
+  });
+  assert.equal(login.status, 200);
+  const { token } = await login.json() as { token?: string };
+  assert.ok(token);
+
+  const session = await fetch(`${baseUrl}/api/admin/session`, {
+    headers: { origin: allowedOrigin, authorization: `Bearer ${token}` },
+  });
+  assert.equal(session.status, 200);
+
+  const categories = await fetch(`${baseUrl}/api/admin/categories`, {
+    headers: { origin: allowedOrigin, authorization: `Bearer ${token}` },
+  });
+  assert.equal(categories.status, 200);
+
+  const forged = await fetch(`${baseUrl}/api/admin/session`, {
+    headers: { origin: allowedOrigin, authorization: "Bearer not-a-session" },
+  });
+  assert.equal(forged.status, 401);
+});
+
+test("the cross-origin answer allows the authorization header", async () => {
+  const preflight = await fetch(`${baseUrl}/api/products`, {
+    method: "OPTIONS",
+    headers: {
+      origin: allowedOrigin,
+      "access-control-request-method": "GET",
+      "access-control-request-headers": "authorization",
+    },
+  });
+  assert.equal(preflight.status, 204);
+  assert.match(preflight.headers.get("access-control-allow-headers") ?? "", /Authorization/i);
+});
+
 test("repeated failed logins are rate limited", async () => {
   let finalResponse: Response | undefined;
   for (let attempt = 0; attempt < 6; attempt += 1) {
