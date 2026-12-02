@@ -48,7 +48,7 @@ only the public backend origin travels in `VITE_API_URL`.
 | T4 Cross-origin session cookie and client address behind the edge | S4 | inline | done | `6df9d68` |
 | T5 Frontend uses the backend origin for calls, pictures and uploads | S2 | delegated | done | GOSPA-FRONTEND `7ffc2fc` |
 | T6 Deployment documentation for both repositories | S1, S3, S5 | inline | done | `6df9d68` |
-| T7 The password check runs in a Durable Object, so the Free plan can sign in | S4 | inline | done | pending |
+| T7 The password check runs in a Durable Object, so the Free plan can sign in | S4 | inline | done | `fc2c1c1` |
 
 Route note: T5 was delegated to a worker because the storefront wiring is an
 independent unit of behavior with its own tests. T1 to T4 stayed inline: they
