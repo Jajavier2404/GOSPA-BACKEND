@@ -176,3 +176,29 @@ the build machine and now passes.
 2026-12-02, decision: the name of the Worker is `gospa-backend`, the name the connected
 build expects. The name in `wrangler.jsonc` follows it, so the build stops warning about
 the mismatch and stops trying to open a pull request for it.
+
+### L23
+2026-12-02, verification: the Worker is live on the Free plan at
+`gospa-backend.javialex2008.workers.dev`, with the seven secrets uploaded from the local
+`.env`. The tail of the real account measured the CPU of every request:
+
+| Request | CPU of the Worker | Outcome |
+| --- | --- | --- |
+| `GET /api/products` (warm) | 2-3 ms | ok |
+| `GET /api/products` (first request of a cold isolate) | 9 ms | ok |
+| `GET /api/images/catalog/*.png` (1 MB from Backblaze) | 5 ms | ok |
+| `POST /api/admin/login` | about 5 ms, plus 60 ms inside the Durable Object | ok |
+
+The scrypt costs 60 ms of CPU inside the Durable Object and the login still answers 401
+instead of a CPU limit error: the budget of the Durable Object is its own, and the Free
+plan's 10 ms apply to the request that carries the password. The plan Free is enough for
+the whole API, administrator panel included.
+
+The failed attempt was written to `login_attempts` with the real visitor address that
+Cloudflare adds in `CF-Connecting-IP`, which proves the shared state and the rate limiter
+work across instances in production.
+
+### L24
+2026-12-02, pending for the human: `WEB_ORIGIN` still holds the placeholder, so the
+origin check rejects every storefront. It needs the domain of the Vercel deployment, and
+`VITE_API_URL` in Vercel needs the origin of the Worker.
