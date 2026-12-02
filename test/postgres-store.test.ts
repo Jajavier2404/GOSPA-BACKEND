@@ -22,6 +22,16 @@ test("the product gallery migration backfills legacy images and limits each prod
   assert.match(migration.sql, /jsonb_array_length\(images\) <= 5/);
 });
 
+test("the category seed migration restores the storefront categories without replacing custom names", async () => {
+  const migration = (await readMigrations()).find(({ version }) => version === "004_store_categories");
+  assert.ok(migration);
+  assert.match(migration.sql, /'cat-devocionales',\s*'devocionales',\s*'Devocionales',\s*1/);
+  assert.match(migration.sql, /'cat-pulseras',\s*'pulseras',\s*'Pulseras',\s*2/);
+  assert.match(migration.sql, /'cat-collares',\s*'collares',\s*'Collares',\s*3/);
+  assert.match(migration.sql, /'cat-aretes',\s*'aretes',\s*'Aretes',\s*4/);
+  assert.match(migration.sql, /ON CONFLICT \(slug\) DO UPDATE\s+SET position = EXCLUDED\.position/);
+});
+
 test("the postgres catalog applies migrations and round-trips products and categories", { skip: connectionString ? false : "POSTGRES_TEST_DATABASE_URL is not configured" }, async () => {
   const schema = `gospa_test_${randomUUID().replace(/-/g, "")}`;
   const pool = new Pool({ connectionString: connectionString as string, options: `-c search_path=${schema}` });
@@ -30,8 +40,10 @@ test("the postgres catalog applies migrations and round-trips products and categ
 
     const migrations = await readMigrations();
     const galleryMigration = migrations.filter(({ version }) => version === "003_product_images");
+    const categorySeedMigration = migrations.filter(({ version }) => version === "004_store_categories");
     assert.equal(galleryMigration.length, 1);
-    const executed = await runMigrations(pool, migrations.filter(({ version }) => version !== "003_product_images"));
+    assert.equal(categorySeedMigration.length, 1);
+    const executed = await runMigrations(pool, migrations.filter(({ version }) => !["003_product_images", "004_store_categories"].includes(version)));
     assert.deepEqual(executed, ["001_create_products", "002_categories"]);
 
     const store = new PostgresProductStore(pool);
@@ -41,6 +53,11 @@ test("the postgres catalog applies migrations and round-trips products and categ
        VALUES ('legacy-image', 'legacy-image', 'Producto anterior', 'Producto existente.', 'cat-devocionales', 'https://images.example/legacy.jpg', '["Azul"]'::jsonb, NULL, false, true, false)`,
     );
     assert.deepEqual(await runMigrations(pool, galleryMigration), ["003_product_images"]);
+    await pool.query("UPDATE categories SET name = 'Collares artesanales', active = false, position = 20 WHERE slug = 'collares'");
+    assert.deepEqual(await runMigrations(pool, categorySeedMigration), ["004_store_categories"]);
+    const preservedCategory = await pool.query("SELECT name, active, position FROM categories WHERE slug = 'collares'");
+    assert.deepEqual(preservedCategory.rows, [{ name: "Collares artesanales", active: false, position: 3 }]);
+    await pool.query("UPDATE categories SET name = 'Collares', active = true WHERE slug = 'collares'");
     assert.deepEqual(await runMigrations(pool, migrations), []);
     const seeded = await store.list();
     assert.equal(seeded.length, 6);
@@ -57,7 +74,7 @@ test("the postgres catalog applies migrations and round-trips products and categ
     assert.deepEqual(legacyImageProduct?.images, [{ url: "https://images.example/legacy.jpg", isPrimary: true }]);
 
     const categories = await store.listCategories();
-    assert.deepEqual(categories.map((category) => category.name), ["Devocionales", "Collares", "Pulseras", "Aretes"]);
+    assert.deepEqual(categories.map((category) => category.name), ["Devocionales", "Pulseras", "Collares", "Aretes"]);
     assert.deepEqual((await store.listCategories({ activeOnly: true })).map((category) => category.name), categories.map((category) => category.name));
     const devocionales = categories.find((category) => category.name === "Devocionales");
     assert.ok(devocionales);
