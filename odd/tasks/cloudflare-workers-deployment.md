@@ -214,3 +214,16 @@ configured without the scheme, so the browser read the origin as a path of the s
 and asked Vercel for it. The origin is now completed with HTTPS when the scheme is
 missing, so a misconfiguration can no longer turn every request into a 404. The fix lives
 in `GOSPA-FRONTEND` (`07f6d30`) and the deployed bundle carries it.
+
+### L27
+2026-12-02, bugfix: the administrator panel lost the session. The API was proven healthy
+(the token of the live session was rebuilt from the secret and answered 200), and the
+sign-in created the session, so the browser was the one that did not carry it: the cookie
+of a third party, from the storefront to the API, is refused by some browsers and by some
+blockers. The session token now travels in the `Authorization` header as well, kept in the
+storage of the tab, and the cross-origin answer allows that header. The cookie stays the
+primary way to carry the session, and it is still out of the reach of the page.
+
+Verified in production with the token of the live session and no cookie at all:
+`/api/admin/session`, `/api/admin/categories` and `/api/admin/products` answer 200, a
+forged token answers 401, and the preflight answers `Content-Type, Authorization`.
