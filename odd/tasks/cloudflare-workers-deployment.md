@@ -161,3 +161,18 @@ afterwards. The Durable Object is declared in `wrangler.jsonc` with its migratio
 Durable Object is the documented behavior, but only a real deployment on the Free plan
 proves it. The sign-in is the test: if it answers with a CPU limit error, the plan has to be
 the paid one.
+
+### L21
+2026-12-02, evidence: the first deployment on Cloudflare failed with `ADMIN_PASSWORD_HASH
+must be generated with npm run admin:hash`, code 10021. The build had succeeded; the upload
+is what starts the Worker module to list its bindings, and the configuration was read while
+the module was loaded. The secrets of an account only exist at runtime, never in the build
+machine, so the deployment could never have read them. The application is now built with
+the first request, and a request without the configuration answers `500` with "The API is
+not configured yet". The dry run without a local `.dev.vars` reproduces the condition of
+the build machine and now passes.
+
+### L22
+2026-12-02, decision: the name of the Worker is `gospa-backend`, the name the connected
+build expects. The name in `wrangler.jsonc` follows it, so the build stops warning about
+the mismatch and stops trying to open a pull request for it.

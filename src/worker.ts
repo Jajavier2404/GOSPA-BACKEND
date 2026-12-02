@@ -29,27 +29,62 @@ export { PasswordVerifier } from "./auth/password-object.ts";
  */
 const PORT = 8787;
 
-const config = readConfig(readEnvironment());
+type Application = ReturnType<typeof createApp>;
 
-if (!config.databaseUrl) {
-  throw new Error("DATABASE_URL must be configured: the catalog lives in Postgres.");
+let application: Application | undefined;
+let failure: Error | undefined;
+
+/**
+ * The application is built with the first request, not while the Worker
+ * starts.
+ *
+ * The deployment has to be able to upload the Worker without the secrets at
+ * hand: the secrets live in the account and only the Worker reads them at
+ * runtime, so the configuration cannot be read while the module is loaded.
+ */
+function readApplication(): Application {
+  if (application) return application;
+  if (!failure) {
+    try {
+      const config = readConfig(readEnvironment());
+      if (!config.databaseUrl) {
+        throw new Error("DATABASE_URL must be configured: the catalog lives in Postgres.");
+      }
+      const database = new NeonCatalogDatabase(config.databaseUrl);
+      application = createApplication(config, database);
+    } catch (error) {
+      failure = error instanceof Error ? error : new Error("The Worker could not start.");
+      console.error("The Worker could not start:", failure.message);
+    }
+  }
+  if (failure) throw failure;
+  if (!application) throw new Error("The Worker could not start.");
+  return application;
 }
 
-const database = new NeonCatalogDatabase(config.databaseUrl);
-const bindings = env as unknown as WorkerBindings;
-
-const app = createApp({
-  store: new PostgresProductStore(database),
-  config,
-  sessions: new PostgresAdminSessions(database, config.sessionSecret),
-  throttle: new PostgresLoginThrottle(database),
-  passwordVerifier: createPasswordVerifier(bindings),
+const server = createServer((request, response) => {
+  try {
+    readApplication()(request, response);
+  } catch (error) {
+    console.error("Request failed:", error instanceof Error ? error.message : "Unknown error");
+    response.statusCode = 500;
+    response.setHeader("content-type", "application/json");
+    response.end(JSON.stringify({ error: "The API is not configured yet." }));
+  }
 });
-
-const server = createServer(app);
 server.listen(PORT);
 
 export default httpServerHandler({ port: PORT });
+
+function createApplication(config: ReturnType<typeof readConfig>, database: NeonCatalogDatabase): Application {
+  return createApp({
+    store: new PostgresProductStore(database),
+    config,
+    sessions: new PostgresAdminSessions(database, config.sessionSecret),
+    throttle: new PostgresLoginThrottle(database),
+    passwordVerifier: createPasswordVerifier(env as unknown as WorkerBindings),
+  });
+}
 
 interface WorkerBindings {
   PASSWORD_VERIFIER: DurableObjectNamespace;
