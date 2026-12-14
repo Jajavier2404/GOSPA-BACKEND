@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { readConfig } from "../src/config.ts";
 import { createPasswordHash, verifyPassword } from "../src/security.ts";
@@ -7,6 +8,16 @@ const baseEnvironment = {
   ADMIN_PASSWORD_HASH: "scrypt$sample$hash",
   ADMIN_SESSION_SECRET: "a-session-secret-with-more-than-32-characters",
 };
+
+test("Cloudflare allows the Vercel storefront and the custom www domain", () => {
+  const workerConfig = JSON.parse(readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8")) as {
+    vars: { WEB_ORIGIN: string };
+  };
+  assert.deepEqual(
+    workerConfig.vars.WEB_ORIGIN.split(",").map((origin) => origin.trim()),
+    ["https://gospa-frontend-mu.vercel.app", "https://www.gospa-mater.store"],
+  );
+});
 
 test("runtime config requires an scrypt password hash and strong session secret", () => {
   assert.throws(() => readConfig({ ...baseEnvironment, ADMIN_PASSWORD_HASH: "" }), /ADMIN_PASSWORD_HASH/);

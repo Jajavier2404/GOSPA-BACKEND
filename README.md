@@ -95,7 +95,7 @@ The API runs on Cloudflare Workers. The Worker keeps the same Express applicatio
 | `CLIENT_ADDRESS_HEADER` | Variable | `CF-Connecting-IP`, the header Cloudflare adds with the address of the visitor. |
 | `NODE_ENV` | Variable | `production`, so the session cookie is always `Secure`. |
 
-The variables live in `wrangler.jsonc`. `WEB_ORIGIN` there is a placeholder: replace it with the domain of the storefront (the Vercel deployment), or set it in the Cloudflare dashboard to override it.
+The variables live in `wrangler.jsonc`. `WEB_ORIGIN` is the comma-separated allowlist of exact storefront origins; keep each deployed storefront domain there, or set the same value in the Cloudflare dashboard to override it.
 
 Add the secrets once, from a terminal with the Cloudflare credentials logged in:
 
