@@ -30,6 +30,7 @@ interface ProductRow {
   image_url: string | null;
   images: ProductImage[] | string | undefined;
   colors: string[];
+  color_hexes: string[] | string | undefined;
   price_cop: number | null;
   featured: boolean;
   active: boolean;
@@ -50,7 +51,7 @@ interface CategoryRow {
 
 const SELECT_PRODUCTS = `
   SELECT p.id, p.slug, p.name, p.description, p.category_id, c.name AS category, c.slug AS category_slug,
-          p.image_url, p.images, p.colors, p.price_cop, p.featured, p.active, p.sample, p.created_at, p.updated_at
+          p.image_url, p.images, p.colors, p.color_hexes, p.price_cop, p.featured, p.active, p.sample, p.created_at, p.updated_at
   FROM products p
   JOIN categories c ON c.id = p.category_id
 `;
@@ -82,9 +83,9 @@ export class PostgresProductStore implements ProductStore {
   async create(product: Product): Promise<Product> {
     try {
       await this.database.query<ProductRow>(
-        `INSERT INTO products (id, slug, name, description, category_id, image_url, images, colors, price_cop, featured, active, sample, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9, $10, $11, $12, $13, $14)
-         RETURNING id, slug, name, description, category_id, image_url, images, colors, price_cop, featured, active, sample, created_at, updated_at`,
+        `INSERT INTO products (id, slug, name, description, category_id, image_url, images, colors, color_hexes, price_cop, featured, active, sample, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9::jsonb, $10, $11, $12, $13, $14, $15)
+         RETURNING id, slug, name, description, category_id, image_url, images, colors, color_hexes, price_cop, featured, active, sample, created_at, updated_at`,
         [
           product.id,
           product.slug,
@@ -94,6 +95,7 @@ export class PostgresProductStore implements ProductStore {
           product.imageUrl,
           JSON.stringify(product.images),
           JSON.stringify(product.colors),
+          JSON.stringify(product.colorHexes ?? []),
           product.priceCop,
           product.featured,
           product.active,
@@ -114,8 +116,8 @@ export class PostgresProductStore implements ProductStore {
       const result = await this.database.query(
         `UPDATE products
          SET slug = $2, name = $3, description = $4, category_id = $5, image_url = $6, images = $7::jsonb,
-             colors = $8::jsonb, price_cop = $9, featured = $10, active = $11, sample = $12,
-             updated_at = $13
+             colors = $8::jsonb, color_hexes = $9::jsonb, price_cop = $10, featured = $11, active = $12, sample = $13,
+             updated_at = $14
          WHERE id = $1
          RETURNING slug`,
         [
@@ -127,6 +129,7 @@ export class PostgresProductStore implements ProductStore {
           product.imageUrl,
           JSON.stringify(product.images),
           JSON.stringify(product.colors),
+          JSON.stringify(product.colorHexes ?? []),
           product.priceCop,
           product.featured,
           product.active,
@@ -265,6 +268,7 @@ function toProduct(row: ProductRow): Product {
     imageUrl: images.find((image) => image.isPrimary)?.url ?? row.image_url,
     images,
     colors: Array.isArray(row.colors) ? row.colors.map(String) : [],
+    colorHexes: readProductColorHexes(row.color_hexes),
     priceCop: row.price_cop,
     featured: row.featured,
     active: row.active,
@@ -272,6 +276,21 @@ function toProduct(row: ProductRow): Product {
     createdAt: toIsoString(row.created_at),
     updatedAt: toIsoString(row.updated_at),
   };
+}
+
+function readProductColorHexes(value: ProductRow["color_hexes"]): string[] {
+  let colorHexes: unknown = value;
+  if (typeof colorHexes === "string") {
+    try {
+      colorHexes = JSON.parse(colorHexes);
+    } catch {
+      colorHexes = [];
+    }
+  }
+  if (!Array.isArray(colorHexes)) return [];
+  return colorHexes.map((hex) =>
+    typeof hex === "string" && /^#[\da-f]{6}$/i.test(hex) ? hex.toUpperCase() : "",
+  );
 }
 
 function readProductImages(value: ProductRow["images"], legacyImageUrl: string | null): ProductImage[] {

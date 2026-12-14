@@ -197,6 +197,7 @@ test("admin login, origin check, sessions, and product CRUD enforce server-side 
       description: "Pieza ilustrativa.",
       categoryId: "cat-devocional",
       colors: ["Azul", "Dorado"],
+      colorHexes: ["#1A4F9B", "#C5A658"],
       priceCop: null,
       imageUrl: "b2:catalog/front.png",
       images: [
@@ -213,6 +214,10 @@ test("admin login, origin check, sessions, and product CRUD enforce server-side 
   assert.match(created.slug, /^medalla-de-muestra/);
   assert.equal(created.imageUrl, "b2:catalog/front.png");
   assert.equal(created.images.length, 2);
+  assert.deepEqual(created.colorHexes, ["#1A4F9B", "#C5A658"]);
+  const publicProduct = await fetch(`${baseUrl}/api/products/${created.slug}`);
+  assert.equal(publicProduct.status, 200);
+  assert.deepEqual((await publicProduct.json() as Product).colorHexes, ["#1A4F9B", "#C5A658"]);
 
   const invalidProduct = await fetch(`${baseUrl}/api/admin/products`, {
     method: "POST",

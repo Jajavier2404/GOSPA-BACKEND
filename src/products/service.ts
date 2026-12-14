@@ -11,6 +11,7 @@ export interface Product {
   imageUrl: string | null;
   images: ProductImage[];
   colors: string[];
+  colorHexes?: string[];
   priceCop: number | null;
   featured: boolean;
   active: boolean;
@@ -31,6 +32,7 @@ export interface ProductInput {
   imageUrl: string | null;
   images?: ProductImage[];
   colors: string[];
+  colorHexes?: string[];
   priceCop: number | null;
   featured: boolean;
   active: boolean;
@@ -87,6 +89,7 @@ export function createSampleProducts(): Product[] {
     imageUrl: null,
     images: [],
     colors,
+    colorHexes: [],
     priceCop: null,
     featured: index === 0,
     active: true,
@@ -106,6 +109,16 @@ export function validateProductInput(value: unknown): ProductInput | undefined {
   if (!Array.isArray(colors) || colors.length < 1 || colors.length > 8) return undefined;
   if (!colors.every((color) => typeof color === "string" && color.trim().length > 0 && color.trim().length <= 40)) {
     return undefined;
+  }
+  const normalizedColors = colors.map((color) => (color as string).trim());
+  let colorHexes: string[] = [];
+  if (candidate.colorHexes !== undefined) {
+    if (
+      !Array.isArray(candidate.colorHexes)
+      || candidate.colorHexes.length !== normalizedColors.length
+      || !candidate.colorHexes.every((hex) => typeof hex === "string" && /^#[\da-f]{6}$/i.test(hex))
+    ) return undefined;
+    colorHexes = candidate.colorHexes.map((hex) => (hex as string).toUpperCase());
   }
   if (imageUrl !== null && (typeof imageUrl !== "string" || !isAcceptedImageReference(imageUrl))) return undefined;
   let images: ProductImage[];
@@ -135,7 +148,8 @@ export function validateProductInput(value: unknown): ProductInput | undefined {
     categoryId: categoryId.trim(),
     imageUrl: images.find((image) => image.isPrimary)?.url ?? null,
     images,
-    colors: colors.map((color) => (color as string).trim()),
+    colors: normalizedColors,
+    colorHexes,
     priceCop: priceCop === null ? null : priceCop as number,
     featured: candidate.featured === true,
     active: candidate.active !== false,
@@ -169,6 +183,7 @@ export function createProduct(input: ProductInput, existing: Product[] = [], pre
     id: previous?.id ?? randomUUID(),
     slug,
     ...input,
+    colorHexes: input.colorHexes ?? [],
     imageUrl: images.find((image) => image.isPrimary)?.url ?? null,
     images,
     category: previous?.category ?? "",

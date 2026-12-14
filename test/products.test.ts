@@ -33,6 +33,24 @@ test("input validation rejects unsafe image protocols, malformed colors, and a m
   assert.equal(validateProductInput({ ...valid, categoryId: undefined }), undefined);
 });
 
+test("product input accepts aligned RGB hex values and preserves legacy color-only requests", () => {
+  const valid = {
+    name: "Medalla",
+    description: "Pieza ilustrativa.",
+    categoryId: "cat-devocionales",
+    imageUrl: null,
+    colors: ["Azul", "Dorado"],
+    priceCop: null,
+  };
+  assert.deepEqual(validateProductInput(valid)?.colorHexes, []);
+  assert.deepEqual(
+    validateProductInput({ ...valid, colorHexes: ["#1a4f9b", "#C5A658"] })?.colorHexes,
+    ["#1A4F9B", "#C5A658"],
+  );
+  assert.equal(validateProductInput({ ...valid, colorHexes: ["#12345"] }), undefined);
+  assert.equal(validateProductInput({ ...valid, colorHexes: ["#123456"] }), undefined);
+});
+
 test("product validation supports at most five images and derives the legacy primary image URL", () => {
   const valid = {
     name: "Medalla",

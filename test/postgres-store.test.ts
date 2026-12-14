@@ -40,6 +40,12 @@ test("the product gallery migration backfills legacy images and limits each prod
   assert.match(migration.sql, /jsonb_array_length\(images\) <= 5/);
 });
 
+test("the product color migration adds a backwards-compatible JSONB hex array", async () => {
+  const migration = (await readMigrations()).find(({ version }) => version === "007_product_color_hexes");
+  assert.ok(migration);
+  assert.match(migration.sql, /ADD COLUMN color_hexes jsonb NOT NULL DEFAULT '\[\]'::jsonb/);
+});
+
 test("the category seed migration restores the storefront categories without replacing custom names", async () => {
   const migration = (await readMigrations()).find(({ version }) => version === "004_store_categories");
   assert.ok(migration);
@@ -128,6 +134,7 @@ test("the postgres catalog round-trips products and categories", { skip }, async
         { url: "b2:catalog/back.jpg", isPrimary: true },
       ],
       colors: ["Plata"],
+      colorHexes: ["#C5A658"],
       priceCop: 45000,
       featured: false,
       active: true,
@@ -137,6 +144,7 @@ test("the postgres catalog round-trips products and categories", { skip }, async
     assert.equal(stored.slug, "pulsera-de-plata");
     assert.equal(stored.priceCop, 45000);
     assert.deepEqual(stored.colors, ["Plata"]);
+    assert.deepEqual(stored.colorHexes, ["#C5A658"]);
     assert.equal(stored.category, "Devocionales");
     assert.equal(stored.categoryId, devocionales.id);
     assert.equal(stored.imageUrl, "b2:catalog/back.jpg");
